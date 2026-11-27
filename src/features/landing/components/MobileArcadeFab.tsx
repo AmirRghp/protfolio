@@ -120,11 +120,15 @@ export default function MobileArcadeFab({ onClick }: MobileArcadeFabProps) {
         window.innerHeight,
         state.btnSize
       );
-      setPosition({
-        x: clamped.x,
-        y: clamped.y,
-        dockSide: snapped.dockSide,
-      });
+      const el = containerRef.current;
+      if (el) {
+        el.style.left = "0";
+        el.style.top = "0";
+        el.style.right = "auto";
+        el.style.bottom = "auto";
+        el.style.transform = `translate3d(${Math.round(clamped.x)}px, ${Math.round(clamped.y)}px, 0)`;
+        el.dataset.dockSide = snapped.dockSide;
+      }
     }
   }, []);
 

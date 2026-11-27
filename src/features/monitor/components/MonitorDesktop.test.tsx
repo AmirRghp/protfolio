@@ -1,4 +1,4 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import MonitorDesktop, { DesktopWindow, type DesktopApp } from "./MonitorDesktop";
 import { oiiaAudio } from "@/features/room/audio/oiiaAudio";
@@ -138,7 +138,7 @@ describe("monitor desktop", () => {
     expect(html).toContain("STREAK");
   });
 
-  it("shows the Oiia Cat drop sync overlay and hides desktop items during drop rave", () => {
+  it("shows the Oiia Cat drop sync overlay and hides desktop items during drop rave", async () => {
     const originalGetState = oiiaAudio.getState.bind(oiiaAudio);
     oiiaAudio.getState = () => ({
       isPlaying: true,
@@ -152,7 +152,9 @@ describe("monitor desktop", () => {
     });
 
     try {
-      const html = renderToStaticMarkup(<MonitorDesktop apps={[aboutMe]} openAppId="about-me" />);
+      const stream = await renderToReadableStream(<MonitorDesktop apps={[aboutMe]} openAppId="about-me" />);
+      await stream.allReady;
+      const html = (await new Response(stream).text()).replace(/<!--[\s\S]*?-->/g, "");
       expect(html).toContain("oiiaDropSyncOverlay");
       expect(html).toContain("hiddenDuringDrop");
       expect(html).not.toContain("monitor-window-title");

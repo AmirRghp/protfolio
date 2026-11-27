@@ -37,10 +37,16 @@ const GAME_COMPONENTS: Record<string, ComponentType<{ onExit: () => void }>> = {
   flappy: FlappyGame,
 };
 
-function stopAllGameAudio(): void {
+function stopAllGameAudio(suspendContexts = false): void {
   try {
-    tetrisAudio.stopMusic();
-    pixelRunAudio.stopMusic();
+    if (suspendContexts) {
+      flappyAudio.suspend();
+      tetrisAudio.suspend();
+      pixelRunAudio.suspend();
+    } else {
+      tetrisAudio.stopMusic();
+      pixelRunAudio.stopMusic();
+    }
   } catch {
     /* ignore audio cleanup errors in non-browser environments */
   }
@@ -84,11 +90,11 @@ export default function MobileArcadeModal({
   // Clean up audio synthesizers & master mute state whenever modal closes or unmounts
   useEffect(() => {
     if (!isOpen) {
-      stopAllGameAudio();
+      stopAllGameAudio(true);
       applyMasterMute(false);
     }
     return () => {
-      stopAllGameAudio();
+      stopAllGameAudio(true);
       applyMasterMute(false);
     };
   }, [isOpen]);
@@ -122,7 +128,7 @@ export default function MobileArcadeModal({
   }, [isOpen, isPlaying]);
 
   const handleCloseModal = useCallback(() => {
-    stopAllGameAudio();
+    stopAllGameAudio(true);
     applyMasterMute(false);
     setIsMuted(false);
     setIsPlaying(false);

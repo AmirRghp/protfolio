@@ -1,0 +1,1 @@
+export const EXIT_SHUTTER_DURATION_MS = 680;

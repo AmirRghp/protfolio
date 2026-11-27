@@ -19,12 +19,22 @@ const CUBE_COLORS: [string, string, string][] = [
   ["#39d353", "#59e56f", "#2ea043"], // Level 4 (vibrant green)
 ];
 
-function fillPolygon(ctx: CanvasRenderingContext2D, points: number[]): void {
+function fillQuad(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  x3: number,
+  y3: number,
+): void {
   ctx.beginPath();
-  ctx.moveTo(points[0], points[1]);
-  for (let i = 2; i < points.length; i += 2) {
-    ctx.lineTo(points[i], points[i + 1]);
-  }
+  ctx.moveTo(x0, y0);
+  ctx.lineTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.lineTo(x3, y3);
   ctx.closePath();
   ctx.fill();
 }
@@ -86,7 +96,8 @@ export function GithubActivitySection() {
 
       // Base platform plate (subtle dark platform)
       ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
-      fillPolygon(ctx, [
+      fillQuad(
+        ctx,
         startX - 0.3 * blockWidth,
         baseY + 0.25 * blockWidth,
         startX + weeksCount * blockWidth,
@@ -95,7 +106,7 @@ export function GithubActivitySection() {
         baseY - 6 * stepY + bDepthY - 0.2 * blockWidth,
         startX + 6 * stepX + bDepthX,
         baseY - 6 * stepY + bDepthY - 0.2 * blockWidth,
-      ]);
+      );
 
       let pinCoords: [number, number] | null = null;
       const peakIdx = counts.indexOf(bestCount);
@@ -127,7 +138,8 @@ export function GithubActivitySection() {
 
           // 1. Right side face
           ctx.fillStyle = sideCol;
-          fillPolygon(ctx, [
+          fillQuad(
+            ctx,
             posX + bWidth,
             posY,
             posX + bWidth,
@@ -136,7 +148,7 @@ export function GithubActivitySection() {
             posY - bHeight + bDepthY,
             posX + bWidth + bDepthX,
             posY + bDepthY,
-          ]);
+          );
 
           // 2. Front face
           ctx.fillStyle = frontCol;
@@ -144,7 +156,8 @@ export function GithubActivitySection() {
 
           // 3. Top face (roof)
           ctx.fillStyle = topCol;
-          fillPolygon(ctx, [
+          fillQuad(
+            ctx,
             posX,
             posY - bHeight,
             posX + bWidth,
@@ -153,7 +166,7 @@ export function GithubActivitySection() {
             posY - bHeight + bDepthY,
             posX + bDepthX,
             posY - bHeight + bDepthY,
-          ]);
+          );
 
           if (dayIdx === peakIdx && bestCount > 0) {
             pinCoords = [posX + bWidth / 2 + bDepthX / 2, posY - bHeight + bDepthY / 2];
@@ -224,7 +237,13 @@ export function GithubActivitySection() {
     const syncStageSize = () => {
       const rect = stage.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return false;
-      const dpr = Math.min(2, typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1);
+      const coarseOrNarrow =
+        typeof window !== "undefined" &&
+        ((window.matchMedia?.("(pointer: coarse)").matches ?? false) || window.innerWidth < 768);
+      const dpr = Math.min(
+        coarseOrNarrow ? 1.25 : 2,
+        typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
+      );
       if (rect.width !== stageW || rect.height !== stageH) {
         stageW = rect.width;
         stageH = rect.height;
@@ -236,6 +255,7 @@ export function GithubActivitySection() {
     };
 
     const render = (now: number) => {
+      if (typeof document !== "undefined" && document.hidden) return;
       if (stageW === 0 || stageH === 0) {
         if (!syncStageSize()) return;
       }
@@ -267,19 +287,36 @@ export function GithubActivitySection() {
       ([entry]) => {
         if (!entry) return;
         isIntersectingRef.current = entry.isIntersecting;
-        if (entry.isIntersecting) {
+        if (entry.isIntersecting && !document.hidden) {
           cancelAnimationFrame(animFrameRef.current);
           animFrameRef.current = requestAnimationFrame(render);
+        } else if (!entry.isIntersecting) {
+          cancelAnimationFrame(animFrameRef.current);
         }
       },
       { root: scrollRoot, threshold: 0.25 },
     );
     intersectionObserver.observe(stage);
 
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(animFrameRef.current);
+      } else if (isIntersectingRef.current) {
+        cancelAnimationFrame(animFrameRef.current);
+        animFrameRef.current = requestAnimationFrame(render);
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+
     return () => {
       cancelAnimationFrame(animFrameRef.current);
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
     };
   }, [drawSkyline]);
 

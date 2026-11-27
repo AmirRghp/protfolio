@@ -1,5 +1,5 @@
 import { getAssetUrl } from "@/core/utils/assetUrl";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { LANYARD_PULL_MIN_PX } from "./lanyardPull";
 import styles from "./LanyardIntro.module.css";
 
@@ -15,14 +15,21 @@ export type LanyardIntroProps = {
 
 export default function LanyardIntro({ onEnter, onDismissed }: LanyardIntroProps) {
   const [state, setState] = useState<"active" | "exiting">("active");
-  const [pullProgress, setPullProgress] = useState(0);
+  const promptRef = useRef<HTMLButtonElement | null>(null);
   const triggeredRef = useRef(false);
   const exitTimerRef = useRef<number>(0);
+
+  const updatePullIndicator = useCallback((progress: number) => {
+    const el = promptRef.current;
+    if (!el) return;
+    el.style.setProperty("--pull-progress", progress.toFixed(3));
+    el.dataset.pulling = progress > 0.05 ? "true" : "false";
+  }, []);
 
   const triggerSmoothExit = useCallback(() => {
     if (triggeredRef.current) return;
     triggeredRef.current = true;
-    setPullProgress(1);
+    updatePullIndicator(1);
     setState("exiting");
     onEnter();
     const reduced =
@@ -33,7 +40,7 @@ export default function LanyardIntro({ onEnter, onDismissed }: LanyardIntroProps
       },
       reduced ? 200 : EXIT_DURATION_MS,
     );
-  }, [onEnter, onDismissed]);
+  }, [onEnter, onDismissed, updatePullIndicator]);
 
   useEffect(() => {
     return () => {
@@ -43,10 +50,13 @@ export default function LanyardIntro({ onEnter, onDismissed }: LanyardIntroProps
     };
   }, []);
 
-  const handlePullProgress = useCallback((progress: number) => {
-    if (triggeredRef.current) return;
-    setPullProgress(progress);
-  }, []);
+  const handlePullProgress = useCallback(
+    (progress: number) => {
+      if (triggeredRef.current) return;
+      updatePullIndicator(progress);
+    },
+    [updatePullIndicator],
+  );
 
   useEffect(() => {
     if (state !== "active") {
@@ -101,10 +111,10 @@ export default function LanyardIntro({ onEnter, onDismissed }: LanyardIntroProps
         </Suspense>
       </div>
       <button
+        ref={promptRef}
         type="button"
         className={styles.promptBlock}
-        data-pulling={pullProgress > 0.05}
-        style={{ "--pull-progress": pullProgress.toFixed(3) } as CSSProperties}
+        data-pulling="false"
         onClick={triggerSmoothExit}
         aria-label="Pull down to enter or press Enter to enter portfolio"
       >

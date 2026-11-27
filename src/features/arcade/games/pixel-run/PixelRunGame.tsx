@@ -30,6 +30,7 @@ import {
 import { pixelRunAudio } from "./pixelRunAudio";
 import { EMBEDDED_FONT_FAMILY as EMBEDDED_FAMILY, ensureEmbeddedFont } from "@/features/arcade/utils/arcadeFont";
 import { computeArcadeTimeStep, integrateGravityStep } from "@/features/arcade/utils/arcadeTimeStep";
+import { createOffscreenCanvas } from "@/features/arcade/utils/arcadeCanvas";
 
 export type PixelRunGameMode = "READY" | "RUNNING" | "PAUSED" | "SECTOR_WARP" | "VICTORY" | "GAME_OVER";
 
@@ -532,6 +533,259 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
     let lastTime = performance.now();
     let trailTimer = 0;
 
+    type PixelRunSectorCache = {
+      sectorIndex: number;
+      skyCanvas: HTMLCanvasElement | null;
+      trafficAccentGrad: CanvasGradient | null;
+      trafficPinkGrad: CanvasGradient | null;
+      coneGrad: CanvasGradient | null;
+      scanGrad: CanvasGradient | null;
+      duckBodyGrad: CanvasGradient | null;
+      uprightBodyGrad: CanvasGradient | null;
+      spireGradCache: Map<number, CanvasGradient>;
+      farSprites: Map<FarMegastructure, HTMLCanvasElement>;
+      buildingSprites: Map<CyberBuilding, HTMLCanvasElement>;
+    };
+    let sectorCache: PixelRunSectorCache | null = null;
+
+    const getSectorCache = (
+      sectorIndex: number,
+      palette: (typeof SECTOR_CONFIGS)[number]["palette"],
+      farBuildings: FarMegastructure[],
+      buildings: CyberBuilding[],
+    ): PixelRunSectorCache => {
+      if (sectorCache && sectorCache.sectorIndex === sectorIndex) {
+        return sectorCache;
+      }
+
+      const skyCanvas = createOffscreenCanvas(GAME_W, GROUND_Y);
+      const sctx = skyCanvas?.getContext("2d");
+      if (skyCanvas && sctx) {
+        const skyGrad = sctx.createLinearGradient(0, 0, 0, GROUND_Y);
+        skyGrad.addColorStop(0, palette.skyTop);
+        skyGrad.addColorStop(0.65, palette.skyBottom);
+        skyGrad.addColorStop(1, palette.groundUnder);
+        sctx.fillStyle = skyGrad;
+        sctx.fillRect(0, 0, GAME_W, GROUND_Y);
+
+        sctx.strokeStyle = palette.accent;
+        sctx.globalAlpha = 0.05;
+        sctx.lineWidth = 1;
+        sctx.beginPath();
+        for (let gy = 70; gy < 220; gy += 36) {
+          sctx.moveTo(0, gy);
+          sctx.lineTo(GAME_W, gy);
+        }
+        sctx.stroke();
+
+        const sunX = GAME_W * 0.68;
+        const sunY = 195;
+        const sunR = 92;
+        sctx.globalAlpha = 1;
+        const haloGrad = sctx.createRadialGradient(sunX, sunY, sunR * 0.15, sunX, sunY, sunR * 2.5);
+        haloGrad.addColorStop(0, "rgba(255, 42, 133, 0.36)");
+        haloGrad.addColorStop(0.45, palette.glow);
+        haloGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        sctx.fillStyle = haloGrad;
+        sctx.fillRect(sunX - sunR * 2.6, sunY - sunR * 2.6, sunR * 5.2, sunR * 5.2);
+
+        sctx.strokeStyle = palette.accent;
+        sctx.globalAlpha = 0.36;
+        sctx.lineWidth = 1.5;
+        sctx.beginPath();
+        sctx.arc(sunX, sunY, sunR + 14, 0, Math.PI * 2);
+        sctx.stroke();
+
+        sctx.strokeStyle = "#ff2a85";
+        sctx.globalAlpha = 0.24;
+        sctx.beginPath();
+        sctx.arc(sunX, sunY, sunR + 26, 0, Math.PI * 2);
+        sctx.stroke();
+
+        sctx.globalAlpha = 0.9;
+        const sunGrad = sctx.createLinearGradient(sunX, sunY - sunR, sunX, sunY + sunR);
+        sunGrad.addColorStop(0, "#fff07c");
+        sunGrad.addColorStop(0.42, "#ff2a85");
+        sunGrad.addColorStop(0.85, palette.accent);
+        sunGrad.addColorStop(1, palette.obstacleFill);
+        sctx.fillStyle = sunGrad;
+        sctx.beginPath();
+        sctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+        sctx.fill();
+
+        sctx.fillStyle = palette.skyTop;
+        sctx.globalAlpha = 0.88;
+        for (let slice = 0; slice < 7; slice++) {
+          const sy = sunY + 6 + slice * 12;
+          const sh = 2.2 + slice * 1.15;
+          sctx.fillRect(sunX - sunR - 2, sy, sunR * 2 + 4, sh);
+        }
+
+        const mistGrad = sctx.createLinearGradient(0, GROUND_Y - 55, 0, GROUND_Y);
+        mistGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
+        mistGrad.addColorStop(1, palette.glow);
+        sctx.fillStyle = mistGrad;
+        sctx.globalAlpha = 0.45;
+        sctx.fillRect(0, GROUND_Y - 55, GAME_W, 55);
+        sctx.globalAlpha = 1;
+      }
+
+      const trafficAccentGrad = ctx.createLinearGradient(0, 0, -1, 0);
+      trafficAccentGrad.addColorStop(0, "#ffffff");
+      trafficAccentGrad.addColorStop(0.3, palette.accent);
+      trafficAccentGrad.addColorStop(1, "rgba(0,0,0,0)");
+
+      const trafficPinkGrad = ctx.createLinearGradient(0, 0, -1, 0);
+      trafficPinkGrad.addColorStop(0, "#ffffff");
+      trafficPinkGrad.addColorStop(0.3, "#ff2a6d");
+      trafficPinkGrad.addColorStop(1, "rgba(0,0,0,0)");
+
+      const coneGrad = ctx.createLinearGradient(0, 0, 0, 1);
+      coneGrad.addColorStop(0, palette.glow);
+      coneGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+
+      const scanGrad = ctx.createLinearGradient(-42, 0, 8, 0);
+      scanGrad.addColorStop(0, "rgba(255, 0, 68, 0)");
+      scanGrad.addColorStop(1, "rgba(255, 0, 68, 0.38)");
+
+      const duckBodyGrad = ctx.createLinearGradient(0, 0, 0, RAPTOR_DUCK_H);
+      duckBodyGrad.addColorStop(0, "#1e293b");
+      duckBodyGrad.addColorStop(1, "#091220");
+
+      const uprightBodyGrad = ctx.createLinearGradient(0, 0, RAPTOR_UPRIGHT_W, 40);
+      uprightBodyGrad.addColorStop(0, "#1e293b");
+      uprightBodyGrad.addColorStop(0.6, "#0d1b2a");
+      uprightBodyGrad.addColorStop(1, "#060d18");
+
+      const farSprites = new Map<FarMegastructure, HTMLCanvasElement>();
+      for (const fb of farBuildings) {
+        const padTop = 44;
+        const spr = createOffscreenCanvas(fb.width + 4, fb.height + padTop);
+        const fctx = spr?.getContext("2d");
+        if (spr && fctx) {
+          const ox = 2;
+          const oy = padTop;
+          fctx.fillStyle = palette.skyTop;
+          fctx.globalAlpha = 0.72;
+          fctx.fillRect(ox, oy, fb.width, fb.height);
+          fctx.beginPath();
+          if (fb.roofStyle === "pyramid") {
+            fctx.moveTo(ox, oy);
+            fctx.lineTo(ox + fb.width / 2, oy - 28);
+            fctx.lineTo(ox + fb.width, oy);
+          } else if (fb.roofStyle === "stepped") {
+            fctx.rect(ox + fb.width * 0.18, oy - 18, fb.width * 0.64, 18);
+            fctx.rect(ox + fb.width * 0.35, oy - 34, fb.width * 0.3, 16);
+          } else if (fb.roofStyle === "spire") {
+            fctx.rect(ox + fb.width * 0.46, oy - 42, 4, 42);
+          }
+          fctx.fill();
+          fctx.strokeStyle = palette.accent;
+          fctx.globalAlpha = 0.28;
+          fctx.lineWidth = 1;
+          fctx.strokeRect(ox, oy, fb.width, fb.height);
+          fctx.fillStyle = palette.accent;
+          fctx.globalAlpha = 0.22;
+          fctx.fillRect(ox + fb.width * fb.coreStripX, oy + 20, 2, fb.height - 40);
+          farSprites.set(fb, spr);
+        }
+      }
+
+      const buildingSprites = new Map<CyberBuilding, HTMLCanvasElement>();
+      for (const b of buildings) {
+        const padTop = 26;
+        const spr = createOffscreenCanvas(b.width + 4, b.height + padTop);
+        const bctx = spr?.getContext("2d");
+        if (spr && bctx) {
+          const ox = 2;
+          const oy = padTop;
+          const bGrad = bctx.createLinearGradient(ox, oy, ox + b.width, oy + b.height);
+          bGrad.addColorStop(0, palette.skyline);
+          bGrad.addColorStop(1, palette.skyTop);
+          bctx.fillStyle = bGrad;
+          bctx.fillRect(ox, oy, b.width, b.height);
+
+          if (b.roofType === "bevel") {
+            bctx.beginPath();
+            bctx.moveTo(ox, oy);
+            bctx.lineTo(ox + 14, oy - 14);
+            bctx.lineTo(ox + b.width - 14, oy - 14);
+            bctx.lineTo(ox + b.width, oy);
+            bctx.closePath();
+            bctx.fill();
+          } else if (b.roofType === "antenna") {
+            bctx.fillStyle = palette.accent;
+            bctx.fillRect(ox + b.width * 0.3, oy - 22, 2, 22);
+          } else if (b.roofType === "crown") {
+            bctx.fillStyle = palette.obstacleFill;
+            bctx.fillRect(ox + 6, oy - 10, b.width - 12, 10);
+            bctx.strokeStyle = palette.accent;
+            bctx.lineWidth = 1;
+            bctx.strokeRect(ox + 6, oy - 10, b.width - 12, 10);
+          }
+
+          bctx.strokeStyle = palette.glow;
+          bctx.lineWidth = 1.2;
+          bctx.strokeRect(ox, oy, b.width, b.height);
+
+          for (const w of b.windows) {
+            if (w.on) {
+              bctx.fillStyle = w.accentTint ? palette.textAccent : palette.accent;
+              bctx.globalAlpha = w.accentTint ? 0.55 : 0.32;
+              bctx.fillRect(ox + w.x, oy + w.y, w.w, w.h);
+            }
+          }
+          bctx.globalAlpha = 1;
+
+          if (b.signText && b.width >= 58) {
+            const sx = ox + 8;
+            const sy = oy + 22;
+            const sw = b.width - 16;
+            const sh = 16;
+            bctx.fillStyle = "rgba(4, 10, 22, 0.85)";
+            bctx.fillRect(sx, sy, sw, sh);
+            bctx.strokeStyle = palette.accent;
+            bctx.lineWidth = 1;
+            bctx.strokeRect(sx, sy, sw, sh);
+            bctx.fillStyle = palette.textAccent;
+            bctx.font = `bold 9px "${EMBEDDED_FAMILY}", monospace`;
+            bctx.textAlign = "center";
+            bctx.textBaseline = "middle";
+            bctx.fillText(b.signText, sx + sw / 2, sy + sh / 2 + 0.5);
+          }
+          buildingSprites.set(b, spr);
+        }
+      }
+
+      sectorCache = {
+        sectorIndex,
+        skyCanvas,
+        trafficAccentGrad,
+        trafficPinkGrad,
+        coneGrad,
+        scanGrad,
+        duckBodyGrad,
+        uprightBodyGrad,
+        spireGradCache: new Map(),
+        farSprites,
+        buildingSprites,
+      };
+      return sectorCache;
+    };
+
+    const getSpireGrad = (cache: PixelRunSectorCache, palette: (typeof SECTOR_CONFIGS)[number]["palette"], h: number) => {
+      const key = Math.round(h);
+      let g = cache.spireGradCache.get(key);
+      if (!g) {
+        g = ctx.createLinearGradient(0, 0, 0, Math.max(1, h));
+        g.addColorStop(0, "#ffffff");
+        g.addColorStop(0.35, palette.accent);
+        g.addColorStop(1, palette.obstacleFill);
+        cache.spireGradCache.set(key, g);
+      }
+      return g;
+    };
+
     const updateCanvasSize = () => {
       if (canvas.width !== GAME_W || canvas.height !== GAME_H) {
         canvas.width = GAME_W;
@@ -542,6 +796,10 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
     window.addEventListener("resize", updateCanvasSize);
 
     const renderLoop = (time: number) => {
+      if (typeof document !== "undefined" && document.hidden) {
+        animationFrameRef.current = null;
+        return;
+      }
       const { dt, frameScale } = computeArcadeTimeStep(time, lastTime);
       lastTime = time;
 
@@ -845,26 +1103,17 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
       // --- RENDERING: MULTI-LAYER CYBERPUNK ENVIRONMENT ---
       // =======================================================================
 
-      // 1. Deep Atmospheric Sky Gradient
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
-      skyGrad.addColorStop(0, palette.skyTop);
-      skyGrad.addColorStop(0.65, palette.skyBottom);
-      skyGrad.addColorStop(1, palette.groundUnder);
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, GAME_W, GAME_H);
+      const cache = getSectorCache(state.sectorIndex, palette, state.farBuildings, state.buildings);
 
-      // Subtle upper-sky cyber grid telemetry lines
-      ctx.save();
-      ctx.strokeStyle = palette.accent;
-      ctx.globalAlpha = 0.05;
-      ctx.lineWidth = 1;
-      for (let gy = 70; gy < 220; gy += 36) {
-        ctx.beginPath();
-        ctx.moveTo(0, gy);
-        ctx.lineTo(GAME_W, gy);
-        ctx.stroke();
+      // 1 & 3 & 7. Pre-baked Deep Atmospheric Sky, Reactor Core Halo, Scanlines & Horizon Mist
+      ctx.fillStyle = palette.groundUnder;
+      ctx.fillRect(0, GROUND_Y, GAME_W, GAME_H - GROUND_Y);
+      if (cache.skyCanvas) {
+        ctx.drawImage(cache.skyCanvas, 0, 0);
+      } else {
+        ctx.fillStyle = palette.skyTop;
+        ctx.fillRect(0, 0, GAME_W, GROUND_Y);
       }
-      ctx.restore();
 
       // 2. Stars & Nebula Shimmer
       state.stars.forEach((s) => {
@@ -876,120 +1125,37 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
       });
       ctx.globalAlpha = 1.0;
 
-      // 3. Synthwave Segmented Cyber-Sun / Reactor Core on Horizon
-      const sunX = GAME_W * 0.68;
-      const sunY = 195;
-      const sunR = 92;
-      ctx.save();
-      const haloGrad = ctx.createRadialGradient(sunX, sunY, sunR * 0.15, sunX, sunY, sunR * 2.5);
-      haloGrad.addColorStop(0, "rgba(255, 42, 133, 0.36)");
-      haloGrad.addColorStop(0.45, palette.glow);
-      haloGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
-      ctx.fillStyle = haloGrad;
-      ctx.fillRect(sunX - sunR * 2.6, sunY - sunR * 2.6, sunR * 5.2, sunR * 5.2);
-
-      // Dual outer orbital telemetry rings around the sun
-      ctx.strokeStyle = palette.accent;
-      ctx.globalAlpha = 0.36;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, sunR + 14, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.strokeStyle = "#ff2a85";
-      ctx.globalAlpha = 0.24;
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, sunR + 26, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Sun disc with horizontal synthwave scanline cutouts
-      ctx.globalAlpha = 0.9;
-      const sunGrad = ctx.createLinearGradient(sunX, sunY - sunR, sunX, sunY + sunR);
-      sunGrad.addColorStop(0, "#fff07c");
-      sunGrad.addColorStop(0.42, "#ff2a85");
-      sunGrad.addColorStop(0.85, palette.accent);
-      sunGrad.addColorStop(1, palette.obstacleFill);
-      ctx.fillStyle = sunGrad;
-
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Slice horizontal scanline bars out of the lower half of the sun
-      ctx.fillStyle = palette.skyTop;
-      ctx.globalAlpha = 0.88;
-      for (let slice = 0; slice < 7; slice++) {
-        const sy = sunY + 6 + slice * 12;
-        const sh = 2.2 + slice * 1.15;
-        ctx.fillRect(sunX - sunR - 2, sy, sunR * 2 + 4, sh);
-      }
-      ctx.restore();
-
       const isMoving = state.mode === "RUNNING" || state.mode === "SECTOR_WARP";
       const worldSpeed = isMoving ? currentSector.speed * (state.isEndless ? 1.25 : 1.0) : 0;
 
-      // 4. Layer 1: Far Megastructure Silhouettes (Slow Parallax)
+      // 4. Layer 1: Far Megastructure Silhouettes (Offscreen Sprite Cache)
       const farSpeed = worldSpeed * 4.5;
-      ctx.save();
       state.farBuildings.forEach((fb) => {
         fb.x -= farSpeed * dt;
         if (fb.x + fb.width < -90) {
           fb.x = GAME_W + 60 + Math.random() * 90;
         }
-        const topY = GROUND_Y - fb.height;
-        ctx.fillStyle = palette.skyTop;
-        ctx.globalAlpha = 0.72;
-        ctx.fillRect(fb.x, topY, fb.width, fb.height);
-
-        // Roof silhouette shapes
-        ctx.beginPath();
-        if (fb.roofStyle === "pyramid") {
-          ctx.moveTo(fb.x, topY);
-          ctx.lineTo(fb.x + fb.width / 2, topY - 28);
-          ctx.lineTo(fb.x + fb.width, topY);
-        } else if (fb.roofStyle === "stepped") {
-          ctx.rect(fb.x + fb.width * 0.18, topY - 18, fb.width * 0.64, 18);
-          ctx.rect(fb.x + fb.width * 0.35, topY - 34, fb.width * 0.3, 16);
-        } else if (fb.roofStyle === "spire") {
-          ctx.rect(fb.x + fb.width * 0.46, topY - 42, 4, 42);
+        const spr = cache.farSprites.get(fb);
+        if (spr) {
+          ctx.drawImage(spr, fb.x - 2, GROUND_Y - fb.height - 44);
         }
-        ctx.fill();
-
-        // Subtle rim outline & vertical energy slit
-        ctx.strokeStyle = palette.accent;
-        ctx.globalAlpha = 0.28;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(fb.x, topY, fb.width, fb.height);
-
-        ctx.fillStyle = palette.accent;
-        ctx.globalAlpha = 0.22;
-        ctx.fillRect(fb.x + fb.width * fb.coreStripX, topY + 20, 2, fb.height - 40);
       });
-      ctx.restore();
 
-      // 5. High-Altitude Aerial Cruiser Traffic Lanes
-      ctx.save();
+      // 5. High-Altitude Aerial Cruiser Traffic Lanes (Cached Unit Gradients)
+      ctx.lineWidth = 2;
       for (const tr of state.traffic) {
-        const tailColor = tr.isAccent ? palette.accent : "#ff2a6d";
-        const grad = ctx.createLinearGradient(
-          tr.x,
-          tr.y,
-          tr.x - tr.length * tr.dir,
-          tr.y,
-        );
-        grad.addColorStop(0, "#ffffff");
-        grad.addColorStop(0.3, tailColor);
-        grad.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = 2;
+        ctx.save();
+        ctx.translate(tr.x, tr.y);
+        ctx.scale(tr.length * tr.dir, 1);
+        ctx.strokeStyle = (tr.isAccent ? cache.trafficAccentGrad : cache.trafficPinkGrad) ?? palette.accent;
         ctx.beginPath();
-        ctx.moveTo(tr.x, tr.y);
-        ctx.lineTo(tr.x - tr.length * tr.dir, tr.y);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-1, 0);
         ctx.stroke();
+        ctx.restore();
       }
-      ctx.restore();
 
-      // 6. Layer 2: Mid-Ground Cyber Skyscrapers (Medium Parallax)
+      // 6. Layer 2: Mid-Ground Cyber Skyscrapers (Offscreen Sprite Cache)
       const bSpeed = worldSpeed * 13;
       state.buildings.forEach((b) => {
         b.x -= bSpeed * dt;
@@ -998,85 +1164,18 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
         }
 
         const by = GROUND_Y - b.height;
-
-        // Building shaded body
-        const bGrad = ctx.createLinearGradient(b.x, by, b.x + b.width, GROUND_Y);
-        bGrad.addColorStop(0, palette.skyline);
-        bGrad.addColorStop(1, palette.skyTop);
-        ctx.fillStyle = bGrad;
-        ctx.fillRect(b.x, by, b.width, b.height);
-
-        // Architectural roof details
-        if (b.roofType === "bevel") {
-          ctx.beginPath();
-          ctx.moveTo(b.x, by);
-          ctx.lineTo(b.x + 14, by - 14);
-          ctx.lineTo(b.x + b.width - 14, by - 14);
-          ctx.lineTo(b.x + b.width, by);
-          ctx.closePath();
-          ctx.fill();
-        } else if (b.roofType === "antenna") {
-          ctx.fillStyle = palette.accent;
-          ctx.fillRect(b.x + b.width * 0.3, by - 22, 2, 22);
-          // Blinking beacon
-          if (Math.sin(time * 0.006 + b.width) > 0) {
-            ctx.fillStyle = "#ff0055";
-            ctx.fillRect(b.x + b.width * 0.3 - 2, by - 25, 6, 4);
-          }
-        } else if (b.roofType === "crown") {
-          ctx.fillStyle = palette.obstacleFill;
-          ctx.fillRect(b.x + 6, by - 10, b.width - 12, 10);
-          ctx.strokeStyle = palette.accent;
-          ctx.lineWidth = 1;
-          ctx.strokeRect(b.x + 6, by - 10, b.width - 12, 10);
+        const spr = cache.buildingSprites.get(b);
+        if (spr) {
+          ctx.drawImage(spr, b.x - 2, by - 26);
         }
-
-        // Building neon border
-        ctx.strokeStyle = palette.glow;
-        ctx.lineWidth = 1.2;
-        ctx.strokeRect(b.x, by, b.width, b.height);
-
-        // Windows
-        b.windows.forEach((w) => {
-          if (w.on) {
-            ctx.fillStyle = w.accentTint ? palette.textAccent : palette.accent;
-            ctx.globalAlpha = w.accentTint ? 0.55 : 0.32;
-            ctx.fillRect(b.x + w.x, by + w.y, w.w, w.h);
-          }
-        });
-        ctx.globalAlpha = 1.0;
-
-        // Holographic Neon Signboard on select towers
-        if (b.signText && b.width >= 58) {
-          ctx.save();
-          const sx = b.x + 8;
-          const sy = by + 22;
-          const sw = b.width - 16;
-          const sh = 16;
-          ctx.fillStyle = "rgba(4, 10, 22, 0.85)";
-          ctx.fillRect(sx, sy, sw, sh);
-          ctx.strokeStyle = palette.accent;
-          ctx.lineWidth = 1;
-          ctx.strokeRect(sx, sy, sw, sh);
-          ctx.fillStyle = palette.textAccent;
-          ctx.font = `bold 9px "${EMBEDDED_FAMILY}", monospace`;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(b.signText, sx + sw / 2, sy + sh / 2 + 0.5);
-          ctx.restore();
+        // Blinking beacon on antenna roofs
+        if (b.roofType === "antenna" && Math.sin(time * 0.006 + b.width) > 0) {
+          ctx.fillStyle = "#ff0055";
+          ctx.fillRect(b.x + b.width * 0.3 - 2, by - 25, 6, 4);
         }
       });
 
-      // 7. Horizon Atmospheric Neon Haze
-      const mistGrad = ctx.createLinearGradient(0, GROUND_Y - 55, 0, GROUND_Y);
-      mistGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
-      mistGrad.addColorStop(1, palette.glow);
-      ctx.fillStyle = mistGrad;
-      ctx.globalAlpha = 0.45;
-      ctx.fillRect(0, GROUND_Y - 55, GAME_W, 55);
-      ctx.globalAlpha = 1.0;
-
-      // 8. Layer 3: Foreground Highway Light Gantries (Fast Parallax)
+      // 8. Layer 3: Foreground Highway Light Gantries (Fast Parallax, Cached Gradient)
       const archSpeed = worldSpeed * 32;
       ctx.save();
       state.streetArches.forEach((arch) => {
@@ -1085,20 +1184,21 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
           arch.x += 280 * state.streetArches.length;
         }
         const ay = GROUND_Y - arch.height;
+        const coneH = Math.max(1, GROUND_Y - (ay + 8));
 
-        // Volumetric light cone Downward
-        const coneGrad = ctx.createLinearGradient(arch.x, ay + 8, arch.x, GROUND_Y);
-        coneGrad.addColorStop(0, palette.glow);
-        coneGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
-        ctx.fillStyle = coneGrad;
+        ctx.save();
+        ctx.translate(arch.x, ay + 8);
+        ctx.scale(1, coneH);
+        ctx.fillStyle = cache.coneGrad ?? palette.glow;
         ctx.globalAlpha = 0.22;
         ctx.beginPath();
-        ctx.moveTo(arch.x - 10, ay + 8);
-        ctx.lineTo(arch.x + 26, ay + 8);
-        ctx.lineTo(arch.x + 65, GROUND_Y);
-        ctx.lineTo(arch.x - 45, GROUND_Y);
+        ctx.moveTo(-10, 0);
+        ctx.lineTo(26, 0);
+        ctx.lineTo(65, 1);
+        ctx.lineTo(-45, 1);
         ctx.closePath();
         ctx.fill();
+        ctx.restore();
 
         // Steel support mast & cantilever lamp arm
         ctx.globalAlpha = 0.65;
@@ -1193,19 +1293,18 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
           ctx.fillRect(obs.x - 2, obs.y + obs.h - 5, obs.w + 4, 5);
           ctx.strokeRect(obs.x - 2, obs.y + obs.h - 5, obs.w + 4, 5);
 
-          // Faceted plasma crystal spire
-          const spireGrad = ctx.createLinearGradient(obs.x, obs.y, obs.x, obs.y + obs.h);
-          spireGrad.addColorStop(0, "#ffffff");
-          spireGrad.addColorStop(0.35, palette.accent);
-          spireGrad.addColorStop(1, palette.obstacleFill);
-          ctx.fillStyle = spireGrad;
+          // Faceted plasma crystal spire (cached gradient translated to spike origin)
+          ctx.save();
+          ctx.translate(obs.x, obs.y);
+          ctx.fillStyle = getSpireGrad(cache, palette, obs.h);
           ctx.beginPath();
-          ctx.moveTo(obs.x + obs.w / 2, obs.y);
-          ctx.lineTo(obs.x + obs.w, obs.y + obs.h - 5);
-          ctx.lineTo(obs.x, obs.y + obs.h - 5);
+          ctx.moveTo(obs.w / 2, 0);
+          ctx.lineTo(obs.w, obs.h - 5);
+          ctx.lineTo(0, obs.h - 5);
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
+          ctx.restore();
 
           // Internal bright core conduit
           ctx.fillStyle = "#ffffff";
@@ -1225,18 +1324,17 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
           for (let k = 0; k < 2; k++) {
             const ox = obs.x + k * half;
             const topOffset = k === 1 ? 6 : 0;
-            const spireGrad = ctx.createLinearGradient(ox, obs.y + topOffset, ox, obs.y + obs.h);
-            spireGrad.addColorStop(0, "#ffffff");
-            spireGrad.addColorStop(0.4, palette.accent);
-            spireGrad.addColorStop(1, palette.obstacleFill);
-            ctx.fillStyle = spireGrad;
+            ctx.save();
+            ctx.translate(ox, obs.y + topOffset);
+            ctx.fillStyle = getSpireGrad(cache, palette, obs.h - topOffset);
             ctx.beginPath();
-            ctx.moveTo(ox + half / 2, obs.y + topOffset);
-            ctx.lineTo(ox + half - 1, obs.y + obs.h - 5);
-            ctx.lineTo(ox + 1, obs.y + obs.h - 5);
+            ctx.moveTo(half / 2, 0);
+            ctx.lineTo(half - 1, obs.h - topOffset - 5);
+            ctx.lineTo(1, obs.h - topOffset - 5);
             ctx.closePath();
             ctx.fill();
             ctx.stroke();
+            ctx.restore();
 
             ctx.fillStyle = "#ffffff";
             ctx.fillRect(ox + half / 2 - 1.5, obs.y + topOffset + 9, 3, obs.h - topOffset - 16);
@@ -1256,18 +1354,17 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
           for (let k = 0; k < 3; k++) {
             const ox = obs.x + k * partW;
             const hOffset = k === 1 ? 0 : 8;
-            const spireGrad = ctx.createLinearGradient(ox, obs.y + hOffset, ox, obs.y + obs.h);
-            spireGrad.addColorStop(0, "#ffffff");
-            spireGrad.addColorStop(0.4, palette.accent);
-            spireGrad.addColorStop(1, palette.obstacleFill);
-            ctx.fillStyle = spireGrad;
+            ctx.save();
+            ctx.translate(ox, obs.y + hOffset);
+            ctx.fillStyle = getSpireGrad(cache, palette, obs.h - hOffset);
             ctx.beginPath();
-            ctx.moveTo(ox + partW / 2, obs.y + hOffset);
-            ctx.lineTo(ox + partW - 1, obs.y + obs.h - 5);
-            ctx.lineTo(ox + 1, obs.y + obs.h - 5);
+            ctx.moveTo(partW / 2, 0);
+            ctx.lineTo(partW - 1, obs.h - hOffset - 5);
+            ctx.lineTo(1, obs.h - hOffset - 5);
             ctx.closePath();
             ctx.fill();
             ctx.stroke();
+            ctx.restore();
 
             ctx.fillStyle = "#ffffff";
             ctx.fillRect(ox + partW / 2 - 1, obs.y + hOffset + 8, 2, obs.h - hOffset - 15);
@@ -1301,17 +1398,15 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
           // Aerial Cyber-Hunter Drone
           const flap = Math.sin(obs.wingAngle || 0) * 5;
 
-          // Forward Red Target Scanner Beam Cone
+          // Forward Red Target Scanner Beam Cone (cached gradient)
           ctx.save();
-          const scanGrad = ctx.createLinearGradient(obs.x - 42, obs.y + 13, obs.x + 8, obs.y + 13);
-          scanGrad.addColorStop(0, "rgba(255, 0, 68, 0)");
-          scanGrad.addColorStop(1, "rgba(255, 0, 68, 0.38)");
-          ctx.fillStyle = scanGrad;
+          ctx.translate(obs.x, obs.y);
+          ctx.fillStyle = cache.scanGrad ?? "rgba(255, 0, 68, 0.25)";
           ctx.beginPath();
-          ctx.moveTo(obs.x + 8, obs.y + 11);
-          ctx.lineTo(obs.x - 42, obs.y + 2);
-          ctx.lineTo(obs.x - 42, obs.y + 26);
-          ctx.lineTo(obs.x + 8, obs.y + 15);
+          ctx.moveTo(8, 11);
+          ctx.lineTo(-42, 2);
+          ctx.lineTo(-42, 26);
+          ctx.lineTo(8, 15);
           ctx.closePath();
           ctx.fill();
           ctx.restore();
@@ -1458,23 +1553,25 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
           const rx = raptor.x;
           const ry = GROUND_Y - RAPTOR_DUCK_H;
 
-          const bodyGrad = ctx.createLinearGradient(rx, ry, rx, ry + RAPTOR_DUCK_H);
-          bodyGrad.addColorStop(0, "#1e293b");
-          bodyGrad.addColorStop(1, "#091220");
-          ctx.fillStyle = bodyGrad;
+          ctx.save();
+          ctx.translate(rx, ry);
+          ctx.fillStyle = cache.duckBodyGrad ?? "#1e293b";
           ctx.strokeStyle = palette.accent;
           ctx.lineWidth = 2;
 
           ctx.beginPath();
-          ctx.moveTo(rx, ry + RAPTOR_DUCK_H - 4);
-          ctx.lineTo(rx + 16, ry + 7);
-          ctx.lineTo(rx + RAPTOR_DUCK_W - 8, ry + 3);
-          ctx.lineTo(rx + RAPTOR_DUCK_W, ry + 15);
-          ctx.lineTo(rx + RAPTOR_DUCK_W - 12, ry + RAPTOR_DUCK_H);
-          ctx.lineTo(rx + 14, ry + RAPTOR_DUCK_H);
+          ctx.moveTo(0, RAPTOR_DUCK_H - 4);
+          ctx.lineTo(16, 7);
+          ctx.lineTo(RAPTOR_DUCK_W - 8, 3);
+          ctx.lineTo(RAPTOR_DUCK_W, 15);
+          ctx.lineTo(RAPTOR_DUCK_W - 12, RAPTOR_DUCK_H);
+          ctx.lineTo(14, RAPTOR_DUCK_H);
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
+          ctx.restore();
+          ctx.strokeStyle = palette.accent;
+          ctx.lineWidth = 2;
 
           // Internal cyber ribcage core line
           ctx.strokeStyle = palette.textAccent;
@@ -1523,28 +1620,27 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
           ctx.scale(state.scaleX, state.scaleY);
           ctx.translate(-pivotX, -pivotY);
 
-          const bodyGrad = ctx.createLinearGradient(rx, ry, rx + RAPTOR_UPRIGHT_W, ry + 40);
-          bodyGrad.addColorStop(0, "#1e293b");
-          bodyGrad.addColorStop(0.6, "#0d1b2a");
-          bodyGrad.addColorStop(1, "#060d18");
-          ctx.fillStyle = bodyGrad;
+          ctx.save();
+          ctx.translate(rx, ry);
+          ctx.fillStyle = cache.uprightBodyGrad ?? "#1e293b";
           ctx.strokeStyle = palette.accent;
           ctx.lineWidth = 2;
 
           // Main Armored Torso & Head
           ctx.beginPath();
-          ctx.moveTo(rx + 2, ry + 24); // Tail tip
-          ctx.lineTo(rx + 15, ry + 18); // Tail base
-          ctx.lineTo(rx + 25, ry + 11); // Back shoulder
-          ctx.lineTo(rx + 35, ry + 3); // Head crown
-          ctx.lineTo(rx + RAPTOR_UPRIGHT_W, ry + 10); // Snout tip
-          ctx.lineTo(rx + RAPTOR_UPRIGHT_W - 3, ry + 19); // Upper jaw
-          ctx.lineTo(rx + 36, ry + 21); // Throat
-          ctx.lineTo(rx + 31, ry + 36); // Chest plate
-          ctx.lineTo(rx + 15, ry + 36); // Hip joint
+          ctx.moveTo(2, 24); // Tail tip
+          ctx.lineTo(15, 18); // Tail base
+          ctx.lineTo(25, 11); // Back shoulder
+          ctx.lineTo(35, 3); // Head crown
+          ctx.lineTo(RAPTOR_UPRIGHT_W, 10); // Snout tip
+          ctx.lineTo(RAPTOR_UPRIGHT_W - 3, 19); // Upper jaw
+          ctx.lineTo(36, 21); // Throat
+          ctx.lineTo(31, 36); // Chest plate
+          ctx.lineTo(15, 36); // Hip joint
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
+          ctx.restore();
 
           // Glowing Power Reactor Core on Chest/Flank
           ctx.fillStyle = palette.textAccent;
@@ -1649,25 +1745,24 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
       }
       ctx.restore();
 
-      // 13. Render Particles
-      state.particles.forEach((p) => {
-        ctx.save();
+      // 13. Render Particles (direct globalAlpha avoids per-particle save/restore)
+      for (let i = 0; i < state.particles.length; i++) {
+        const p = state.particles[i];
         ctx.globalAlpha = Math.max(0, p.alpha);
         ctx.fillStyle = p.color;
         ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
-        ctx.restore();
-      });
+      }
 
       // 14. Render Floating Notices
-      state.floatingNotices.forEach((n) => {
-        ctx.save();
+      ctx.font = `bold 16px "${EMBEDDED_FAMILY}", monospace`;
+      ctx.textAlign = "center";
+      for (let i = 0; i < state.floatingNotices.length; i++) {
+        const n = state.floatingNotices[i];
         ctx.globalAlpha = Math.max(0, n.alpha);
         ctx.fillStyle = n.color;
-        ctx.font = `bold 16px "${EMBEDDED_FAMILY}", monospace`;
-        ctx.textAlign = "center";
         ctx.fillText(n.text, n.x, n.y);
-        ctx.restore();
-      });
+      }
+      ctx.globalAlpha = 1.0;
 
       // 15. Cyber-Telemetry HUD Console (Top Deck)
       ctx.save();
@@ -1920,10 +2015,30 @@ export default function PixelRunGame({ onExit }: PixelRunGameProps) {
       animationFrameRef.current = requestAnimationFrame(renderLoop);
     };
 
-    animationFrameRef.current = requestAnimationFrame(renderLoop);
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (animationFrameRef.current !== null) {
+          cancelAnimationFrame(animationFrameRef.current);
+          animationFrameRef.current = null;
+        }
+      } else if (animationFrameRef.current === null) {
+        lastTime = performance.now();
+        animationFrameRef.current = requestAnimationFrame(renderLoop);
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
+    if (typeof document === "undefined" || !document.hidden) {
+      animationFrameRef.current = requestAnimationFrame(renderLoop);
+    }
 
     return () => {
       window.removeEventListener("resize", updateCanvasSize);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current);
       }

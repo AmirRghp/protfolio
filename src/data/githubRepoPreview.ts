@@ -559,8 +559,24 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
+function sanitizeHttpUrl(url: string): string {
+  return /^https?:\/\/|^mailto:/i.test(url.trim()) ? url.trim() : "";
+}
+
+function encodeBranch(branch: string): string {
+  return encodeURIComponent(branch || "main");
+}
+
+function encodeRepoPath(path: string): string {
+  return path
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
 function formatInlineMarkdown(line: string, repoUrl: string, branch: string): string {
   let out = escapeHtml(line);
+  const safeBaseRepo = /^https?:\/\//i.test(repoUrl) ? repoUrl : "";
   // Inline code `code`
   out = out.replace(/`([^`]+)`/g, "<code>$1</code>");
   // Bold **text**
@@ -575,9 +591,12 @@ function formatInlineMarkdown(line: string, repoUrl: string, branch: string): st
       return label;
     }
     const resolved = /^https?:\/\/|^mailto:/i.test(trimmed)
-      ? trimmed
-      : `${repoUrl}/blob/${branch}/${trimmed.replace(/^\.?\//, "")}`;
-    const safeHref = resolved.replace(/[\s"'<>`]/g, "");
+      ? sanitizeHttpUrl(trimmed)
+      : safeBaseRepo
+        ? `${safeBaseRepo}/blob/${encodeBranch(branch)}/${encodeRepoPath(trimmed.replace(/^\.?\//, ""))}`
+        : "";
+    if (!resolved) return label;
+    const safeHref = escapeHtml(resolved.replace(/[\s"'<>`]/g, encodeURIComponent));
     return `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${label}</a>`;
   });
   return out;
@@ -683,12 +702,16 @@ export function renderMarkdownToHtml(markdown: string, repoUrl: string, branch =
 }
 
 export function renderRepoFilesHtml(snapshot: GitHubRepoSnapshot, repoUrl: string): string {
+  const safeBaseRepo = escapeHtml(/^https?:\/\//i.test(repoUrl) ? repoUrl : "");
+  const encodedBranch = encodeBranch(snapshot.branch);
   return snapshot.files
     .map((file) => {
-      const targetUrl =
-        file.type === "dir"
-          ? `${repoUrl}/tree/${snapshot.branch}/${escapeHtml(file.path)}`
-          : `${repoUrl}/blob/${snapshot.branch}/${escapeHtml(file.path)}`;
+      const encodedFilePath = encodeRepoPath(file.path);
+      const targetUrl = safeBaseRepo
+        ? file.type === "dir"
+          ? `${safeBaseRepo}/tree/${encodedBranch}/${encodedFilePath}`
+          : `${safeBaseRepo}/blob/${encodedBranch}/${encodedFilePath}`
+        : "#";
       const iconSvg =
         file.type === "dir"
           ? `<svg class="file-icon dir" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z"/></svg>`
@@ -1080,7 +1103,7 @@ export function buildGitHubRepoSrcDoc(
       var expectedOrigin = ${JSON.stringify(expectedParentOrigin ?? "")};
       window.addEventListener("message", function (event) {
         if (event.source !== window.parent) return;
-        if (expectedOrigin && event.origin && event.origin !== expectedOrigin) return;
+        if (expectedOrigin && event.origin !== expectedOrigin) return;
         var msg = event.data;
         if (!msg || msg.type !== "gh-repo-update") return;
         if (msg.readmeHtml) {

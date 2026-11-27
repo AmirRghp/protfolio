@@ -155,4 +155,18 @@ describe("ProjectApp component & GitHub repository in-frame viewer", () => {
       expect(html).toContain('focusable="false"');
     }
   });
+
+  it("encodes branch names in file URLs and strictly enforces expected parent origin in srcDoc", () => {
+    const project = portfolioContent.projects[0];
+    const base = getBundledRepoSnapshot(project);
+    const craftedSnapshot = {
+      ...base,
+      branch: 'main" onclick="alert(1)',
+    };
+
+    const srcDoc = buildGitHubRepoSrcDoc(project, craftedSnapshot, "https://example.com");
+    expect(srcDoc).toContain("main%22%20onclick%3D%22alert(1)");
+    expect(srcDoc).not.toContain('onclick="alert(1)');
+    expect(srcDoc).toContain("if (expectedOrigin && event.origin !== expectedOrigin) return;");
+  });
 });

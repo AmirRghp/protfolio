@@ -4,19 +4,21 @@ import {
   AmbientLight,
   DirectionalLight,
   Group,
+  Material,
   Mesh,
   MeshStandardMaterial,
   OrthographicCamera,
   Scene,
+  Texture,
   WebGLRenderer,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { oiiaAudio } from "@/features/room/audio/oiiaAudio";
 import {
-  oiiaAudio,
   calculateCatBounce,
   calculateMonitorRaveColor,
   calculateSpinVelocity,
-} from "@/features/room";
+} from "@/features/room/utils/oiiaCatLogic";
 import styles from "./MonitorDesktop.module.css";
 
 let cachedCatScenePromise: Promise<Group> | null = null;
@@ -57,16 +59,40 @@ function cloneCatSceneWithMaterials(template: Group): Group {
   return clone;
 }
 
+const MATERIAL_TEXTURE_KEYS = [
+  "map",
+  "normalMap",
+  "roughnessMap",
+  "metalnessMap",
+  "emissiveMap",
+  "aoMap",
+  "alphaMap",
+  "bumpMap",
+  "lightMap",
+] as const;
+
+function disposeMaterialAndTextures(mat: Material | null | undefined) {
+  if (!mat) return;
+  const record = mat as unknown as Record<string, unknown>;
+  for (const key of MATERIAL_TEXTURE_KEYS) {
+    const tex = record[key];
+    if (tex instanceof Texture) {
+      tex.dispose();
+    }
+  }
+  mat.dispose();
+}
+
 function disposeSceneObjects(root: Group | Scene) {
   root.traverse((obj) => {
     if (obj instanceof Mesh) {
       obj.geometry?.dispose();
       if (Array.isArray(obj.material)) {
         for (const mat of obj.material) {
-          mat?.dispose();
+          disposeMaterialAndTextures(mat);
         }
       } else {
-        obj.material?.dispose();
+        disposeMaterialAndTextures(obj.material);
       }
     }
   });
@@ -232,6 +258,7 @@ export default function MonitorOiiaSync({ active }: { active: boolean }) {
       disposeSceneObjects(scene);
       if (renderer) {
         renderer.dispose();
+        renderer.forceContextLoss();
       }
     };
   }, [active]);

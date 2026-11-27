@@ -176,3 +176,15 @@
   }
 }
 
+@media (pointer: coarse), (max-width: 1024px) {
+  .activityCard {
+    backdrop-filter: none;
+    background: rgba(14, 14, 18, 0.9);
+  }
+
+  .replayButton {
+    backdrop-filter: none;
+    background: rgba(24, 24, 28, 0.92);
+  }
+}
+

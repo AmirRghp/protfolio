@@ -29,6 +29,7 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { calculateRaveLightingState } from "@/features/room/utils/oiiaCatLogic";
 import { oiiaAudio } from "@/features/room/audio/oiiaAudio";
+import { observeReducedMotion } from "@/core/utils/responsive";
 import { detectSoftwareGl } from "@/core/utils/webglUtils";
 import { RoomBlueprintPipeline, createRoomBuildShaderPass } from "./RoomBuildEffect";
 import {
@@ -677,6 +678,7 @@ function HotspotOutlinePass({
   selectedObjects,
   introPhase,
   modelsReady,
+  isSoftwareGl = false,
   onBuildStageChange,
   onDesktopOpacityChange,
   onBuildComplete,
@@ -684,6 +686,7 @@ function HotspotOutlinePass({
   selectedObjects: Object3D[];
   introPhase: IntroPhase;
   modelsReady: boolean;
+  isSoftwareGl?: boolean;
   onBuildStageChange?: (stage: RoomBuildStage) => void;
   onDesktopOpacityChange?: (opacity: number) => void;
   onBuildComplete?: () => void;
@@ -694,6 +697,13 @@ function HotspotOutlinePass({
   const reportedStageRef = useRef<RoomBuildStage>(introPhase === "ready" ? "complete" : "idle");
   const reportedOpacityRef = useRef<number>(introPhase === "ready" ? 1 : 0);
   const softwareTimerRef = useRef<number>(0);
+  const reducedMotionRef = useRef(false);
+
+  useEffect(() => {
+    return observeReducedMotion((reduced) => {
+      reducedMotionRef.current = reduced;
+    });
+  }, []);
 
   const passesRef = useRef<{
     composer: EffectComposer;
@@ -805,13 +815,21 @@ function HotspotOutlinePass({
     const passes = passesRef.current;
     if (!passes) return;
 
+    const renderOutput = () => {
+      if (passes.buildPass.enabled || passes.outlinePass.enabled) {
+        passes.composer.render();
+      } else {
+        gl.render(scene, camera);
+      }
+    };
+
     const frozenProgress = readFrozenBuildProgress();
     if (frozenProgress !== null) {
       const frozenElapsed = LANYARD_EXIT_LEAD_MS + frozenProgress * ROOM_BUILD_DURATION_MS;
       const state = evaluateRoomBuildState(frozenElapsed, false);
       passes.buildPass.enabled = state.stage !== "complete";
       if (passes.buildPass.enabled) {
-        passes.blueprintPipeline.render(gl, scene, camera, state);
+        passes.blueprintPipeline.render(gl, scene, camera, state, modelsReady);
         passes.buildPass.uniforms.uTime.value = frozenElapsed * 0.001;
         passes.buildPass.uniforms.uProgress.value = state.progress;
         passes.buildPass.uniforms.uWireframeStrength.value = state.wireframeStrength;
@@ -826,13 +844,13 @@ function HotspotOutlinePass({
         reportedOpacityRef.current = state.desktopOverlayOpacity;
         onDesktopOpacityChange?.(state.desktopOverlayOpacity);
       }
-      passes.composer.render();
+      renderOutput();
       return;
     }
 
     if (introPhase === "ready") {
       passes.buildPass.enabled = false;
-      passes.composer.render();
+      renderOutput();
       return;
     }
 
@@ -844,14 +862,12 @@ function HotspotOutlinePass({
       passes.buildPass.uniforms.uWireframeStrength.value = 0;
       passes.buildPass.uniforms.uDitherStrength.value = 0;
       passes.buildPass.uniforms.uRevealProgress.value = 0;
-      passes.composer.render();
+      renderOutput();
       return;
     }
 
     // introPhase === "building"
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+    const reducedMotion = reducedMotionRef.current;
 
     if (!modelsReady) {
       elapsedMsRef.current = Math.min(elapsedMsRef.current + 16, LANYARD_EXIT_LEAD_MS * 0.8);
@@ -878,7 +894,7 @@ function HotspotOutlinePass({
 
     if (state.stage === "complete") {
       passes.buildPass.enabled = false;
-      passes.composer.render();
+      renderOutput();
       if (!completedCalledRef.current) {
         completedCalledRef.current = true;
         onBuildComplete?.();
@@ -887,13 +903,13 @@ function HotspotOutlinePass({
     }
 
     passes.buildPass.enabled = true;
-    passes.blueprintPipeline.render(gl, scene, camera, state);
+    passes.blueprintPipeline.render(gl, scene, camera, state, modelsReady);
     passes.buildPass.uniforms.uTime.value = elapsedMsRef.current * 0.001;
     passes.buildPass.uniforms.uProgress.value = state.progress;
     passes.buildPass.uniforms.uWireframeStrength.value = state.wireframeStrength;
     passes.buildPass.uniforms.uDitherStrength.value = state.ditherWaveStrength;
     passes.buildPass.uniforms.uRevealProgress.value = state.revealProgress;
-    passes.composer.render();
+    renderOutput();
 
     if (isSoftwareGl) {
       if (softwareTimerRef.current) {
@@ -964,9 +980,14 @@ function RoomLighting({ destination }: { destination: RoomDestination }) {
   const shelf2LRef = useRef<PointLight>(null);
   const shelf2RRef = useRef<PointLight>(null);
   const wasRaveRef = useRef(false);
+  const reducedMotionRef = useRef(false);
 
   useEffect(() => {
+    const stopObserve = observeReducedMotion((reduced) => {
+      reducedMotionRef.current = reduced;
+    });
     return () => {
+      stopObserve();
       if (scene.background instanceof Color) {
         scene.background.set(DEFAULT_BG_COLOR);
       }
@@ -977,9 +998,7 @@ function RoomLighting({ destination }: { destination: RoomDestination }) {
     const isRoom = destination === "room";
     const audioState = oiiaAudio.getState();
     const isDrop = isRoom && audioState.isPlaying && audioState.isDrop;
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reducedMotion = reducedMotionRef.current;
 
     if (isDrop && !reducedMotion) {
       wasRaveRef.current = true;
@@ -1126,6 +1145,7 @@ function Study({
   arcadeRef,
   highlightedHotspot,
   introPhase,
+  isSoftwareGl = false,
   onBuildStageChange,
   onDesktopOpacityChange,
   onBuildComplete,
@@ -1136,6 +1156,7 @@ function Study({
   arcadeRef?: RefObject<HTMLDivElement | null>;
   highlightedHotspot: RoomHotspot | null;
   introPhase: IntroPhase;
+  isSoftwareGl?: boolean;
   onBuildStageChange?: (stage: RoomBuildStage) => void;
   onDesktopOpacityChange?: (opacity: number) => void;
   onBuildComplete?: () => void;
@@ -1209,6 +1230,7 @@ function Study({
         selectedObjects={selectedObjects}
         introPhase={introPhase}
         modelsReady={modelsReady}
+        isSoftwareGl={isSoftwareGl}
         onBuildStageChange={onBuildStageChange}
         onDesktopOpacityChange={onDesktopOpacityChange}
         onBuildComplete={onBuildComplete}
@@ -1216,8 +1238,6 @@ function Study({
     </>
   );
 }
-
-const isSoftwareGl = detectSoftwareGl();
 
 export default function RoomScene({
   destination,
@@ -1244,6 +1264,7 @@ export default function RoomScene({
   onDesktopOpacityChange?: (opacity: number) => void;
   onBuildComplete?: () => void;
 }) {
+  const [isSoftwareGl] = useState(() => detectSoftwareGl());
   const [contextLost, setContextLost] = useState(false);
   const [highlightedHotspot, setHighlightedHotspot] = useState<RoomHotspot | null>(null);
   const highlightedHotspotRef = useRef<RoomHotspot | null>(null);
@@ -1312,6 +1333,7 @@ export default function RoomScene({
         arcadeRef={arcadeRef}
         highlightedHotspot={destination === "room" && introPhase === "ready" ? highlightedHotspot : null}
         introPhase={introPhase}
+        isSoftwareGl={isSoftwareGl}
         onBuildStageChange={onBuildStageChange}
         onDesktopOpacityChange={onDesktopOpacityChange}
         onBuildComplete={onBuildComplete}

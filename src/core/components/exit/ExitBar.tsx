@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { TactileButton } from "tactile-glass-ui";
+import { EXIT_SHUTTER_DURATION_MS } from "./exitConstants";
 import styles from "./exitBar.module.css";
 
 const STRIP = 30; // height of the side strips
 const PAD = 9; // white around the button
 const SVG_H = 110; // room for the pill to lift
-export const EXIT_SHUTTER_DURATION_MS = 680;
+export { EXIT_SHUTTER_DURATION_MS };
 
 export type ExitBarProps = {
   onExit: () => void;

@@ -157,6 +157,15 @@
   }
 }
 
+/* Mobile/touch perf: avoid SVG displacement + backdrop blur over scrolling/canvas layers */
+@media (pointer: coarse), (max-width: 1024px) {
+  .assistiveBtn {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background-color: rgba(28, 30, 36, 0.92);
+  }
+}
+
 /* Hide strictly on Desktop (> 1024px with fine pointer where the 3D Room & Arcade Cabinet are active) */
 @media (min-width: 1025px) and (pointer: fine) {
   .fabContainer {

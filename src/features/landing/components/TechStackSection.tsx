@@ -165,13 +165,18 @@ function TechTabPanel({ tab }: TechTabPanelProps) {
       setFullHeight(el.scrollHeight);
     };
 
+    let rafId = 0;
+    const scheduleMeasure = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(measure);
+    };
+
     measure();
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(scheduleMeasure);
     ro.observe(el);
-    window.addEventListener("resize", measure, { passive: true });
     return () => {
+      cancelAnimationFrame(rafId);
       ro.disconnect();
-      window.removeEventListener("resize", measure);
     };
   }, [filteredItems]);
 

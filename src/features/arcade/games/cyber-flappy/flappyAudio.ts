@@ -6,6 +6,7 @@
 class FlappyAudioSynth {
   private ctx: AudioContext | null = null;
   private muted: boolean = false;
+  private crashNoiseBuffer: AudioBuffer | null = null;
 
   private getContext(): AudioContext | null {
     if (this.muted) return null;
@@ -29,6 +30,15 @@ class FlappyAudioSynth {
 
   public setMuted(muted: boolean) {
     this.muted = muted;
+    if (muted && this.ctx && this.ctx.state === "running") {
+      this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  public suspend() {
+    if (this.ctx && this.ctx.state === "running") {
+      this.ctx.suspend().catch(() => {});
+    }
   }
 
   public isMuted(): boolean {
@@ -135,16 +145,18 @@ class FlappyAudioSynth {
     try {
       const now = ctx.currentTime;
       const dur = 0.3;
-      const bufferSize = ctx.sampleRate * dur;
-      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-
-      for (let i = 0; i < bufferSize; i++) {
-        data[i] = Math.random() * 2 - 1;
+      const bufferSize = Math.floor(ctx.sampleRate * dur);
+      if (!this.crashNoiseBuffer || this.crashNoiseBuffer.sampleRate !== ctx.sampleRate) {
+        const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+        this.crashNoiseBuffer = buffer;
       }
 
       const noise = ctx.createBufferSource();
-      noise.buffer = buffer;
+      noise.buffer = this.crashNoiseBuffer;
 
       const filter = ctx.createBiquadFilter();
       filter.type = "lowpass";

@@ -388,15 +388,18 @@ export function PixelTetris({
       }
     }
 
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+
     function build() {
-      dpr = Math.min(2, window.devicePixelRatio || 1);
       const w = Math.max(1, Math.round(canvas.clientWidth));
       const h = Math.max(1, Math.round(canvas.clientHeight));
+      const isNarrow = w < 768;
+      dpr = isNarrow ? 1 : Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      const isNarrow = w < 768;
       const activeCellSize = isNarrow
         ? (mobileCellSize ?? (cellSize > 12 ? 10 : cellSize))
         : cellSize;
@@ -454,37 +457,65 @@ export function PixelTetris({
         ctx.fill();
       }
 
-      const flashing = new Set(clearing);
+      const flashing = clearing.length > 0 ? new Set(clearing) : null;
       const lit = clearMs > 0 && Math.floor(clearMs / BLINK_MS) % 2 === 0;
 
-      // Locked stack
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const color = grid[r * cols + c];
-          if (color === -1) continue;
-          ctx.beginPath();
-          tilePath(c, r);
-          if (flashing.has(r) && lit) {
-            ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
-          } else {
-            ctx.fillStyle = rgba(colorFor(color), 1);
+      // Batch locked blocks by palette color (typically 1-2 draw calls instead of 200+)
+      for (let colorIdx = 0; colorIdx < blockRGB.length; colorIdx++) {
+        let hasColorCells = false;
+        ctx.beginPath();
+        for (let r = 0; r < rows; r++) {
+          if (lit && flashing?.has(r)) continue;
+          for (let c = 0; c < cols; c++) {
+            const cellColor = grid[r * cols + c];
+            const normalized = cellColor < blockRGB.length ? cellColor : 0;
+            if (cellColor !== -1 && normalized === colorIdx) {
+              tilePath(c, r);
+              hasColorCells = true;
+            }
           }
+        }
+        if (hasColorCells) {
+          ctx.fillStyle = rgba(colorFor(colorIdx), 1);
           ctx.fill();
         }
       }
 
-      // Falling piece
+      if (lit && flashing) {
+        let hasLitCells = false;
+        ctx.beginPath();
+        for (const r of flashing) {
+          for (let c = 0; c < cols; c++) {
+            if (grid[r * cols + c] !== -1) {
+              tilePath(c, r);
+              hasLitCells = true;
+            }
+          }
+        }
+        if (hasLitCells) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+          ctx.fill();
+        }
+      }
+
+      // Falling piece (single batched path)
       if (piece) {
-        ctx.fillStyle = rgba(colorFor(piece.color), 1);
+        let hasPieceCells = false;
+        ctx.beginPath();
         for (const [c, r] of piece.cells) {
           const gr = piece.row + r;
           if (gr < 0) continue;
-          ctx.beginPath();
           tilePath(piece.col + c, gr);
+          hasPieceCells = true;
+        }
+        if (hasPieceCells) {
+          ctx.fillStyle = rgba(colorFor(piece.color), 1);
           ctx.fill();
         }
       }
     }
+
+    let lastBlinkLit = false;
 
     function loop(time: number) {
       if (!alive || !active) return;
@@ -495,10 +526,6 @@ export function PixelTetris({
       const dt = last ? Math.min(time - last, 200) : 0;
       last = time;
 
-      const prefersReduced =
-        typeof window !== "undefined" &&
-        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
       if (prefersReduced) {
         draw();
         return;
@@ -507,20 +534,31 @@ export function PixelTetris({
       if (isIntersecting) {
         if (clearMs > 0) {
           clearMs -= dt;
+          let dirty = false;
           if (clearMs <= 0) {
             clearMs = 0;
             collapse();
             spawn();
+            lastBlinkLit = false;
+            dirty = true;
+          } else {
+            const lit = Math.floor(clearMs / BLINK_MS) % 2 === 0;
+            if (lit !== lastBlinkLit) {
+              lastBlinkLit = lit;
+              dirty = true;
+            }
           }
-          draw();
+          if (dirty) draw();
           raf = requestAnimationFrame(loop);
           return;
         }
 
+        let dirty = false;
         if (piece) {
           dropAcc += dt;
           while (dropAcc >= dropEvery && piece) {
             dropAcc -= dropEvery;
+            dirty = true;
             if (piece.row < piece.targetRow) {
               piece.row++;
               const span = piece.targetRow - piece.startRow;
@@ -535,9 +573,10 @@ export function PixelTetris({
           }
         } else {
           spawn();
+          dirty = true;
         }
 
-        draw();
+        if (dirty) draw();
         raf = requestAnimationFrame(loop);
       }
     }

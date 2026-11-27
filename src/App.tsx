@@ -1,8 +1,19 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { LanyardIntro, getInitialIntroPhaseFromSearch, type IntroPhase } from "@/features/lanyard";
-import { RoomPreview, roomNavigationReducer, initialRoomNavigation, oiiaAudio, type RoomDestination, type RoomNavigationState } from "@/features/room";
-import { FlatLanding } from "@/features/landing";
-import { EXIT_SHUTTER_DURATION_MS, MagicCursor, SceneErrorBoundary, useResponsiveDevice } from "@/core";
+import {
+  initialRoomNavigation,
+  roomNavigationReducer,
+  type RoomDestination,
+  type RoomNavigationState,
+} from "@/features/room/utils/roomNavigation";
+import { oiiaAudio } from "@/features/room/audio/oiiaAudio";
+import FlatLanding from "@/features/landing/components/FlatLanding";
+import { EXIT_SHUTTER_DURATION_MS } from "@/core/components/exit/exitConstants";
+import SceneErrorBoundary from "@/core/components/error/SceneErrorBoundary";
+import { useResponsiveDevice } from "@/core/utils/responsive";
+
+const MagicCursor = lazy(() => import("@/core/components/cursor/MagicCursor"));
+const RoomPreview = lazy(() => import("@/features/room/components/RoomPreview"));
 
 function getInitialNavigation(): RoomNavigationState {
   if (typeof window !== "undefined") {
@@ -207,7 +218,11 @@ export default function App() {
           />
         </SceneErrorBoundary>
       )}
-      {showMagicCursor && <MagicCursor />}
+      {showMagicCursor && (
+        <Suspense fallback={null}>
+          <MagicCursor />
+        </Suspense>
+      )}
       <div className="site-shell" data-intro-phase={introPhase} data-view-mode={activeViewMode}>
         {device.allowRoom3D && (
           <div
@@ -221,15 +236,17 @@ export default function App() {
             }}
           >
             <SceneErrorBoundary onError={handleExitToFlat}>
-              <RoomPreview
-                navigation={navigation}
-                onNavigate={handleRoomNavigate}
-                introPhase={introPhase}
-                onBuildComplete={handleBuildComplete}
-                onExitToFlat={handleExitToFlat}
-                isAway={activeViewMode === "flat" && !isReentering}
-                isReentering={isReentering}
-              />
+              <Suspense fallback={null}>
+                <RoomPreview
+                  navigation={navigation}
+                  onNavigate={handleRoomNavigate}
+                  introPhase={introPhase}
+                  onBuildComplete={handleBuildComplete}
+                  onExitToFlat={handleExitToFlat}
+                  isAway={activeViewMode === "flat" && !isReentering}
+                  isReentering={isReentering}
+                />
+              </Suspense>
             </SceneErrorBoundary>
           </div>
         )}

@@ -299,8 +299,6 @@ const METALS: Record<LanyardMetal, { color: string; roughness: number }> = {
   graphite: { color: "#4d4f55", roughness: 0.28 },
 };
 
-const isSoftwareGl = detectSoftwareGl();
-
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
@@ -616,13 +614,15 @@ const paintFace = (
   ctx.fill();
   ctx.stroke();
 
-  // Sharp white text with crisp shadow
+  // Sharp white text with crisp 1px drop shadow (avoids CPU Gaussian shadowBlur)
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
+  const textX = pillX + pillW / 2;
+  const textY = pillTop + pillH / 2 + 1;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.72)";
+  ctx.fillText(text, textX, textY + 1.5);
   ctx.fillStyle = "#ffffff";
-  ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
-  ctx.shadowBlur = 4;
-  ctx.fillText(text, pillX + pillW / 2, pillTop + pillH / 2 + 1);
+  ctx.fillText(text, textX, textY);
   ctx.restore();
 };
 
@@ -647,9 +647,9 @@ const drawAGMark = (ctx: CanvasRenderingContext2D, cx: number, cy: number, radiu
   ctx.font = `900 ${Math.round(radius * 0.98)}px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
+  ctx.fillStyle = "rgba(0, 0, 0, 0.78)";
+  ctx.fillText("A/G", 0, 2.5);
   ctx.fillStyle = color;
-  ctx.shadowColor = "rgba(0, 0, 0, 0.8)";
-  ctx.shadowBlur = 4;
   ctx.fillText("A/G", 0, 1);
   ctx.restore();
 };
@@ -882,8 +882,14 @@ const configureSimulation = (sim: Simulation, layout: CardLayout, length: number
  * @param physics Physical constants and tuning parameters
  * @param time Elapsed wall-clock time in seconds for procedural wind synthesis
  */
-const stepSimulation = (sim: Simulation, dt: number, physics: PhysicsConfig, time: number) => {
-  const steps = Math.max(1, Math.ceil(dt / MAX_STEP - 1e-6));
+const stepSimulation = (
+  sim: Simulation,
+  dt: number,
+  physics: PhysicsConfig,
+  time: number,
+  maxStep = MAX_STEP,
+) => {
+  const steps = Math.max(1, Math.ceil(dt / maxStep - 1e-6));
   const h = dt / steps;
   const { nodes, previous, velocities, body } = sim;
   const windX = physics.breeze * (Math.sin(time * 0.53) * 0.7 + Math.sin(time * 1.31 + 1.7) * 0.3) * 3;
@@ -1061,11 +1067,33 @@ export default function Lanyard({
 
   useEffect(() => {
     applyRef.current?.();
-  });
+  }, [
+    frontImage,
+    backImage,
+    imageFit,
+    cardColor,
+    orientation,
+    finish,
+    cornerRadius,
+    size,
+    anchor,
+    strapLength,
+    strapImage,
+    strapColor,
+    strapWidth,
+    metal,
+  ]);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return undefined;
+
+    const isSoftwareGl = detectSoftwareGl();
+    const isCompactViewport = () =>
+      typeof window !== "undefined" &&
+      ((window.matchMedia?.("(pointer: coarse)").matches ?? false) || window.innerWidth < 768);
+    const lowPowerMobile = isCompactViewport();
+    const physicsMaxStep = lowPowerMobile ? 1 / 240 : MAX_STEP;
 
     let renderer: WebGLRenderer;
     try {
@@ -1087,7 +1115,7 @@ export default function Lanyard({
     canvas.setAttribute("aria-hidden", "true");
     container.appendChild(canvas);
 
-    const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    const anisotropy = Math.min(lowPowerMobile ? 2 : 8, renderer.capabilities.getMaxAnisotropy());
     const scene = new Scene();
     const environment = buildEnvironment(renderer);
     scene.environment = environment.texture;
@@ -1231,8 +1259,8 @@ export default function Lanyard({
     const paintFaces = () => {
       const s = settingsRef.current;
       const color = parseColor(s.cardColor, [1, 1, 1]);
-      const width = FACE_WIDTH;
-      const height = Math.round((FACE_WIDTH * layout.height) / layout.width);
+      const width = lowPowerMobile ? 512 : FACE_WIDTH;
+      const height = Math.round((width * layout.height) / layout.width);
       if (frontCanvas.width !== width || frontCanvas.height !== height) {
         frontCanvas.width = width;
         frontCanvas.height = height;
@@ -1484,7 +1512,7 @@ export default function Lanyard({
       last = now;
       time += dt;
       const current = physics();
-      stepSimulation(sim, dt, current, time);
+      stepSimulation(sim, dt, current, time, physicsMaxStep);
       const body = sim.body;
       if (!Number.isFinite(body.position.x + body.position.y + body.position.z + body.quaternion.w)) {
         sim.grab = null;
@@ -1652,7 +1680,9 @@ export default function Lanyard({
     const resize = () => {
       view.width = Math.max(1, container.clientWidth);
       view.height = Math.max(1, container.clientHeight);
-      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(
+        isSoftwareGl || isCompactViewport() ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+      );
       renderer.setSize(view.width, view.height, false);
       apply();
       render();

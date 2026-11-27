@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEventHandler, type PointerEventHandler, type ReactNode, type Ref } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEventHandler, type PointerEventHandler, type ReactNode, type Ref } from "react";
 import { formatStatusTimestamp, useLiveClock } from "@/features/monitor/utils/desktopStatus";
 import {
   clampIconOffset,
@@ -13,10 +13,12 @@ import {
   type LocalRect,
   type WindowRect,
 } from "@/features/monitor/utils/desktopDrag";
-import { GradientWaves, oiiaAudio } from "@/features/room";
+import GradientWaves from "@/features/room/props/GradientWaves";
+import { oiiaAudio } from "@/features/room/audio/oiiaAudio";
 import ContributionRing from "@/features/monitor/apps/ContributionRing";
-import MonitorOiiaSync from "./MonitorOiiaSync";
 import styles from "./MonitorDesktop.module.css";
+
+const MonitorOiiaSync = lazy(() => import("./MonitorOiiaSync"));
 
 export type DesktopApp = {
   id: string;
@@ -720,7 +722,11 @@ export default function MonitorDesktop({
           {openApp.content}
         </DesktopWindow>
       )}
-      {isDropRave && <MonitorOiiaSync active={isDropRave} />}
+      {isDropRave && (
+        <Suspense fallback={null}>
+          <MonitorOiiaSync active={isDropRave} />
+        </Suspense>
+      )}
     </div>
   );
 }

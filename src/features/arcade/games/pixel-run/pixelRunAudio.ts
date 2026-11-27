@@ -11,6 +11,40 @@ class PixelRunAudioEngine {
   private isMuted = false;
   private musicTimer: number | null = null;
   private currentNoteIndex = 0;
+  private crashNoiseBuffer: AudioBuffer | null = null;
+  private pausedByVisibility = false;
+  private visibilityBound = false;
+
+  private ensureVisibilityListener(): void {
+    if (this.visibilityBound || typeof document === "undefined") return;
+    this.visibilityBound = true;
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (this.isMusicPlaying) {
+          this.pausedByVisibility = true;
+          if (this.musicTimer !== null) {
+            window.clearTimeout(this.musicTimer);
+            this.musicTimer = null;
+          }
+        }
+        if (this.ctx && this.ctx.state === "running") {
+          this.ctx.suspend().catch(() => {});
+        }
+      } else if (this.pausedByVisibility) {
+        this.pausedByVisibility = false;
+        if (this.isMusicPlaying && !this.isMuted) {
+          this.scheduleNextNote();
+        }
+      }
+    });
+  }
+
+  public suspend(): void {
+    this.stopMusic();
+    if (this.ctx && this.ctx.state === "running") {
+      this.ctx.suspend().catch(() => {});
+    }
+  }
 
   // Energetic 8-bit Synthwave cyberpunk bassline & lead loop
   // [frequency in Hz, duration in 16th notes (1 step ~ 115ms)]
@@ -282,16 +316,19 @@ class PixelRunAudioEngine {
     osc.start(now);
     osc.stop(now + 0.36);
 
-    // Noise blast
+    // Noise blast (cached AudioBuffer avoids 14k-sample per-crash allocation)
     const bufferSize = Math.floor(ctx.sampleRate * 0.3);
-    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const output = noiseBuffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      output[i] = Math.random() * 2 - 1;
+    if (!this.crashNoiseBuffer || this.crashNoiseBuffer.sampleRate !== ctx.sampleRate) {
+      const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const output = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        output[i] = Math.random() * 2 - 1;
+      }
+      this.crashNoiseBuffer = noiseBuffer;
     }
 
     const whiteNoise = ctx.createBufferSource();
-    whiteNoise.buffer = noiseBuffer;
+    whiteNoise.buffer = this.crashNoiseBuffer;
 
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
@@ -396,6 +433,8 @@ class PixelRunAudioEngine {
 
   public startMusic(): void {
     if (this.isMuted || this.isMusicPlaying) return;
+    this.ensureVisibilityListener();
+    this.pausedByVisibility = false;
     const ctx = this.getContext();
     if (!ctx) return;
 
@@ -406,6 +445,7 @@ class PixelRunAudioEngine {
 
   public stopMusic(): void {
     this.isMusicPlaying = false;
+    this.pausedByVisibility = false;
     if (this.musicTimer !== null) {
       window.clearTimeout(this.musicTimer);
       this.musicTimer = null;

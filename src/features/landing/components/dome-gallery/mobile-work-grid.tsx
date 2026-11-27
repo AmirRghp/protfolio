@@ -61,6 +61,7 @@ export function MobileWorkGrid({
                 <img
                   src={project.image}
                   alt={project.alt}
+                  loading={index < 2 ? "eager" : "lazy"}
                   draggable={false}
                   decoding="async"
                   className={styles.tileImage}

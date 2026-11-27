@@ -765,6 +765,16 @@
     height: 34px;
   }
 
+  .dpadBtn::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    min-width: 44px;
+    min-height: 44px;
+    transform: translate(-50%, -50%);
+  }
+
   .bottomBar {
     display: none;
   }

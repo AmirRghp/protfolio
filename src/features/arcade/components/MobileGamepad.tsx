@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
 import {
   GAME_CONTROL_PROFILES,
   pressKey,
@@ -70,37 +70,148 @@ export default function MobileGamepad({
     GAME_CONTROL_PROFILES[activeGameId] ?? GAME_CONTROL_PROFILES.tetris;
 
   const activeKeysRef = useRef<Map<string, { key: string; code?: string }>>(new Map());
-  const [pressedIds, setPressedIds] = useState<Record<string, boolean>>({});
+  const buttonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const dpadContainerRef = useRef<HTMLDivElement>(null);
+  const dpadBoundsRef = useRef<DOMRect | null>(null);
+  const dpadPointerRef = useRef<{ pointerId: number; activeId: string | null } | null>(null);
+
+  const registerButtonRef = useCallback((id: string) => {
+    return (el: HTMLButtonElement | null) => {
+      if (el) {
+        buttonRefs.current.set(id, el);
+      } else {
+        buttonRefs.current.delete(id);
+      }
+    };
+  }, []);
+
+  const setDomPressed = useCallback((id: string, pressed: boolean) => {
+    const el = buttonRefs.current.get(id);
+    if (!el) return;
+    if (pressed) {
+      el.setAttribute("data-pressed", "true");
+    } else {
+      el.removeAttribute("data-pressed");
+    }
+  }, []);
 
   // Release any held keys when switching games or unmounting
   useEffect(() => {
     const activeMap = activeKeysRef.current;
+    const refs = buttonRefs.current;
     return () => {
-      activeMap.forEach(({ key, code }) => {
+      activeMap.forEach(({ key, code }, id) => {
         releaseKey(key, code);
+        refs.get(id)?.removeAttribute("data-pressed");
       });
       activeMap.clear();
+      dpadPointerRef.current = null;
+      dpadBoundsRef.current = null;
     };
   }, [activeGameId]);
 
-  const handlePress = useCallback((id: string, key: string, code?: string) => {
-    if (activeKeysRef.current.has(id)) return;
-    activeKeysRef.current.set(id, { key, code });
-    setPressedIds((prev) => ({ ...prev, [id]: true }));
-    pressKey(key, code);
-  }, []);
+  const handlePress = useCallback(
+    (id: string, key: string, code?: string) => {
+      if (activeKeysRef.current.has(id)) return;
+      activeKeysRef.current.set(id, { key, code });
+      setDomPressed(id, true);
+      pressKey(key, code);
+    },
+    [setDomPressed],
+  );
 
-  const handleRelease = useCallback((id: string, key: string, code?: string) => {
-    if (!activeKeysRef.current.has(id)) return;
-    activeKeysRef.current.delete(id);
-    setPressedIds((prev) => {
-      if (!prev[id]) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    releaseKey(key, code);
-  }, []);
+  const handleRelease = useCallback(
+    (id: string, key: string, code?: string) => {
+      if (!activeKeysRef.current.has(id)) return;
+      activeKeysRef.current.delete(id);
+      setDomPressed(id, false);
+      releaseKey(key, code);
+    },
+    [setDomPressed],
+  );
+
+  const resolveDpadButtonFromPoint = useCallback(
+    (clientX: number, clientY: number, fallbackTarget?: EventTarget | null): DpadButtonDef | null => {
+      const bounds = dpadBoundsRef.current;
+      if (bounds && bounds.width > 0 && bounds.height > 0) {
+        const nx = (clientX - bounds.left) / bounds.width - 0.5;
+        const ny = (clientY - bounds.top) / bounds.height - 0.5;
+        if (Math.hypot(nx, ny) >= 0.08) {
+          const targetId =
+            Math.abs(nx) >= Math.abs(ny)
+              ? nx < 0
+                ? "dpad-left"
+                : "dpad-right"
+              : ny < 0
+                ? "dpad-up"
+                : "dpad-down";
+          return DPAD_BUTTONS.find((b) => b.id === targetId) ?? null;
+        }
+      }
+      if (fallbackTarget instanceof Element) {
+        const btnEl = fallbackTarget.closest("[data-dpad]");
+        const id = btnEl?.getAttribute("data-dpad");
+        if (id) {
+          return DPAD_BUTTONS.find((b) => b.id === id) ?? null;
+        }
+      }
+      return null;
+    },
+    [],
+  );
+
+  const handleDpadPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const container = dpadContainerRef.current;
+      if (container) {
+        dpadBoundsRef.current = container.getBoundingClientRect();
+        container.setPointerCapture?.(e.pointerId);
+      }
+      const btn = resolveDpadButtonFromPoint(e.clientX, e.clientY, e.target);
+      dpadPointerRef.current = { pointerId: e.pointerId, activeId: btn?.id ?? null };
+      if (btn) {
+        handlePress(btn.id, btn.key, btn.code);
+      }
+    },
+    [handlePress, resolveDpadButtonFromPoint],
+  );
+
+  const handleDpadPointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const tracked = dpadPointerRef.current;
+      if (!tracked || tracked.pointerId !== e.pointerId) return;
+      const nextBtn = resolveDpadButtonFromPoint(e.clientX, e.clientY);
+      const nextId = nextBtn?.id ?? null;
+      if (nextId === tracked.activeId) return;
+      if (tracked.activeId) {
+        const prevBtn = DPAD_BUTTONS.find((b) => b.id === tracked.activeId);
+        if (prevBtn) handleRelease(prevBtn.id, prevBtn.key, prevBtn.code);
+      }
+      tracked.activeId = nextId;
+      if (nextBtn) {
+        handlePress(nextBtn.id, nextBtn.key, nextBtn.code);
+      }
+    },
+    [handlePress, handleRelease, resolveDpadButtonFromPoint],
+  );
+
+  const handleDpadPointerEnd = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const tracked = dpadPointerRef.current;
+      if (!tracked || tracked.pointerId !== e.pointerId) return;
+      if (tracked.activeId) {
+        const prevBtn = DPAD_BUTTONS.find((b) => b.id === tracked.activeId);
+        if (prevBtn) handleRelease(prevBtn.id, prevBtn.key, prevBtn.code);
+      }
+      dpadPointerRef.current = null;
+      const container = dpadContainerRef.current;
+      if (container?.hasPointerCapture?.(e.pointerId)) {
+        container.releasePointerCapture?.(e.pointerId);
+      }
+    },
+    [handleRelease],
+  );
 
   const handlePauseClick = useCallback(() => {
     if (isPlaying) {
@@ -136,27 +247,26 @@ export default function MobileGamepad({
         {/* Left Zone: Molded 4-Way Cross D-Pad or Tactile Thumb Rocker Pad */}
         <div className={styles.leftZone}>
           {profile.showDpad ? (
-            <div className={styles.dpadContainer} role="group" aria-label="Directional Pad">
+            <div
+              ref={dpadContainerRef}
+              className={styles.dpadContainer}
+              role="group"
+              aria-label="Directional Pad"
+              onPointerDown={handleDpadPointerDown}
+              onPointerMove={handleDpadPointerMove}
+              onPointerUp={handleDpadPointerEnd}
+              onPointerCancel={handleDpadPointerEnd}
+              onLostPointerCapture={handleDpadPointerEnd}
+            >
               <div className={styles.dpadCrossBacking} aria-hidden="true" />
               {DPAD_BUTTONS.map((btn) => (
                 <button
                   key={btn.id}
+                  ref={registerButtonRef(btn.id)}
                   type="button"
                   aria-label={btn.ariaLabel}
                   data-dpad={btn.id}
-                  data-pressed={pressedIds[btn.id] ? "true" : undefined}
                   className={`${styles.dpadBtn} ${btn.className}`}
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    e.currentTarget.setPointerCapture?.(e.pointerId);
-                    handlePress(btn.id, btn.key, btn.code);
-                  }}
-                  onPointerUp={(e) => {
-                    e.preventDefault();
-                    handleRelease(btn.id, btn.key, btn.code);
-                  }}
-                  onPointerCancel={() => handleRelease(btn.id, btn.key, btn.code)}
-                  onPointerLeave={() => handleRelease(btn.id, btn.key, btn.code)}
                 >
                   <span className={styles.dpadGlyph}>{btn.label}</span>
                 </button>
@@ -168,10 +278,10 @@ export default function MobileGamepad({
           ) : (
             <div className={styles.reflexDeck} aria-label="Direct action mode">
               <button
+                ref={registerButtonRef("thumb-disc")}
                 type="button"
                 className={styles.thumbPadDisc}
                 aria-label={`Thumb pad ${primaryAction.label}`}
-                data-pressed={pressedIds["thumb-disc"] ? "true" : undefined}
                 onPointerDown={(e) => {
                   e.preventDefault();
                   e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -253,11 +363,11 @@ export default function MobileGamepad({
             {profile.actions.map((action, idx) => (
               <div key={action.id} className={styles.actionSocket}>
                 <button
+                  ref={registerButtonRef(action.id)}
                   type="button"
                   aria-label={action.label}
                   data-action-id={action.id}
                   data-color={action.color ?? "cyan"}
-                  data-pressed={pressedIds[action.id] ? "true" : undefined}
                   className={styles.actionBtn}
                   onPointerDown={(e) => {
                     e.preventDefault();

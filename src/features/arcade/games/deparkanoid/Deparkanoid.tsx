@@ -16,6 +16,11 @@ import {
 import { EMBEDDED_FONT_FAMILY as EMBEDDED_FAMILY, ensureEmbeddedFont } from "@/features/arcade/utils/arcadeFont";
 import { readArcadeHighScore, saveArcadeHighScore } from "@/features/arcade/utils/arcadeData";
 import { computeArcadeTimeStep } from "@/features/arcade/utils/arcadeTimeStep";
+import {
+  createOffscreenCanvas,
+  getArcadePixelRatio,
+  observeReducedMotion,
+} from "@/features/arcade/utils/arcadeCanvas";
 
 const BALL_SIZE = 22;
 const PADDLE_H = 22;
@@ -145,10 +150,20 @@ export default function Deparkanoid(props: DeparkanoidProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const gameRef = useRef<GameState | null>(null);
   const layoutRef = useRef({ cw: GAME_W, ch: GAME_H, ox: 0, oy: 0, s: 1 });
+  const canvasRectRef = useRef<DOMRect | null>(null);
+  const bricksCacheRef = useRef<HTMLCanvasElement | null>(null);
+  const bricksDirtyRef = useRef(true);
+  const reducedMotionRef = useRef(false);
   const spritesRef = useRef<{ ball: HTMLCanvasElement | null; paddle: HTMLCanvasElement | null }>({
     ball: null,
     paddle: null,
   });
+
+  useEffect(() => {
+    return observeReducedMotion((reduced) => {
+      reducedMotionRef.current = reduced;
+    });
+  }, []);
 
   const palRef = useRef(pal);
   const optsRef = useRef({ paddleWidth, autoPlay, startImmediately, launchSpeed, fontFamily, fontUrl, onExit });
@@ -178,6 +193,7 @@ export default function Deparkanoid(props: DeparkanoidProps) {
   const loadLevel = useCallback((g: GameState, levelIdx: number) => {
     g.levelIndex = Math.max(0, Math.min(levelIdx, TOTAL_LEVELS - 1));
     g.bricks = buildBricksForLevel(g.levelIndex, palRef.current);
+    bricksDirtyRef.current = true;
     const pw = optsRef.current.paddleWidth;
     g.paddle.width = pw;
     g.paddle.x = GAME_W / 2 - pw / 2;
@@ -357,6 +373,7 @@ export default function Deparkanoid(props: DeparkanoidProps) {
         }
       }
       if (hit) {
+        bricksDirtyRef.current = true;
         b.ySpeed *= -1;
         if (g.score > g.highScore) {
           g.highScore = saveArcadeHighScore("deparkanoid", g.score);
@@ -390,23 +407,38 @@ export default function Deparkanoid(props: DeparkanoidProps) {
       }
     }
 
-    // Draw Bricks
-    for (const br of g.bricks) {
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = p.carbon;
-      ctx.fillStyle = br.c;
-      ctx.beginPath();
-      ctx.rect(br.x, br.y, br.w, br.h);
-      ctx.fill();
-      ctx.stroke();
+    // Draw Bricks via Offscreen Cache (redrawn only on level init or brick hit)
+    let bricksLayer = bricksCacheRef.current;
+    if (!bricksLayer) {
+      bricksLayer = createOffscreenCanvas(GAME_W, GAME_H);
+      bricksCacheRef.current = bricksLayer;
+      bricksDirtyRef.current = true;
+    }
+    if (bricksLayer && bricksDirtyRef.current) {
+      const bctx = bricksLayer.getContext("2d");
+      if (bctx) {
+        bctx.clearRect(0, 0, GAME_W, GAME_H);
+        for (const br of g.bricks) {
+          bctx.lineWidth = 4;
+          bctx.strokeStyle = p.carbon;
+          bctx.fillStyle = br.c;
+          bctx.beginPath();
+          bctx.rect(br.x, br.y, br.w, br.h);
+          bctx.fill();
+          bctx.stroke();
 
-      // Bevel highlights & shadows
-      ctx.fillStyle = "rgba(255, 255, 255, 0.31)";
-      ctx.fillRect(br.x + 2, br.y + 2, br.w - 4, BEVEL);
-      ctx.fillRect(br.x + 2, br.y + 2 + BEVEL, BEVEL, br.h - 4 - BEVEL);
-      ctx.fillStyle = "rgb(51, 51, 51)";
-      ctx.fillRect(br.x + 2, br.y + br.h - 5, br.w - 4, BEVEL);
-      ctx.fillRect(br.x + br.w - 5, br.y + 2, BEVEL, br.h - 4 - BEVEL);
+          bctx.fillStyle = "rgba(255, 255, 255, 0.31)";
+          bctx.fillRect(br.x + 2, br.y + 2, br.w - 4, BEVEL);
+          bctx.fillRect(br.x + 2, br.y + 2 + BEVEL, BEVEL, br.h - 4 - BEVEL);
+          bctx.fillStyle = "rgb(51, 51, 51)";
+          bctx.fillRect(br.x + 2, br.y + br.h - 5, br.w - 4, BEVEL);
+          bctx.fillRect(br.x + br.w - 5, br.y + 2, BEVEL, br.h - 4 - BEVEL);
+        }
+        bricksDirtyRef.current = false;
+      }
+    }
+    if (bricksLayer) {
+      ctx.drawImage(bricksLayer, 0, 0);
     }
 
     // Draw Paddle
@@ -452,8 +484,7 @@ export default function Deparkanoid(props: DeparkanoidProps) {
     ctx.fillText(livesStr.trim() || "NONE", GAME_W - 16, 24);
 
     // Overlay Prompts
-    const reducedMotion =
-      typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    const reducedMotion = reducedMotionRef.current;
     const blink = reducedMotion || performance.now() % 1000 < 500;
 
     if (g.mode === "READY") {
@@ -557,7 +588,7 @@ export default function Deparkanoid(props: DeparkanoidProps) {
     let ch = wrap.clientHeight;
     if (!cw || cw < 1) cw = GAME_W;
     if (!ch || ch < 1) ch = Math.round(cw * (GAME_H / GAME_W));
-    const dpr = Math.min(3, Math.max(1, typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1));
+    const dpr = getArcadePixelRatio();
     const bw = Math.round(cw * dpr);
     const bh = Math.round(ch * dpr);
     if (canvas.width !== bw || canvas.height !== bh) {
@@ -572,6 +603,7 @@ export default function Deparkanoid(props: DeparkanoidProps) {
       ox: (cw - GAME_W * s) / 2,
       oy: (ch - GAME_H * s) / 2,
     };
+    canvasRectRef.current = canvas.getBoundingClientRect();
   }, []);
 
   // Sprite generation
@@ -581,6 +613,7 @@ export default function Deparkanoid(props: DeparkanoidProps) {
       ball: spriteCanvas(BALL_PX, activePalette),
       paddle: spriteCanvas(PADDLE_PX, activePalette),
     };
+    bricksDirtyRef.current = true;
     relayout();
     draw();
   }, [carbon, smoke, dark, amber, pumpkin, cement, relayout, draw]);
@@ -614,12 +647,34 @@ export default function Deparkanoid(props: DeparkanoidProps) {
     let raf = 0;
     let lastTime = performance.now();
     const loop = (now: number) => {
+      if (typeof document !== "undefined" && document.hidden) {
+        raf = 0;
+        return;
+      }
       const { frameScale } = computeArcadeTimeStep(now, lastTime);
       lastTime = now;
       draw(frameScale);
       raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+      } else if (!raf) {
+        lastTime = performance.now();
+        raf = requestAnimationFrame(loop);
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
+    if (typeof document === "undefined" || !document.hidden) {
+      raf = requestAnimationFrame(loop);
+    }
 
     const wrap = wrapRef.current;
     let ro: ResizeObserver | null = null;
@@ -631,8 +686,11 @@ export default function Deparkanoid(props: DeparkanoidProps) {
       ro.observe(wrap);
     }
     return () => {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
       ro?.disconnect();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
     };
   }, [ensureGame, relayout, draw]);
 
@@ -640,7 +698,8 @@ export default function Deparkanoid(props: DeparkanoidProps) {
   const pointerToBoardX = useCallback((clientX: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return 0;
-    const r = canvas.getBoundingClientRect();
+    const r = canvasRectRef.current ?? canvas.getBoundingClientRect();
+    canvasRectRef.current = r;
     if (!r.width) return 0;
     const ratio = (clientX - r.left) / r.width;
     const { cw, ox, s } = layoutRef.current;

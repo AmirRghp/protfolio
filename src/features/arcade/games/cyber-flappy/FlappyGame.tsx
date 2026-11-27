@@ -24,6 +24,7 @@ import {
 import { flappyAudio } from "./flappyAudio";
 import { EMBEDDED_FONT_FAMILY as EMBEDDED_FAMILY, ensureEmbeddedFont } from "@/features/arcade/utils/arcadeFont";
 import { computeArcadeTimeStep, integrateGravityStep } from "@/features/arcade/utils/arcadeTimeStep";
+import { createOffscreenCanvas } from "@/features/arcade/utils/arcadeCanvas";
 
 export type FlappyGameMode = "READY" | "RUNNING" | "PAUSED" | "LEVEL_CLEAR" | "VICTORY" | "GAME_OVER";
 
@@ -455,14 +456,245 @@ export default function FlappyGame({ onExit }: FlappyGameProps) {
     };
 
     updateScale();
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && containerRef.current) {
+      ro = new ResizeObserver(updateScale);
+      ro.observe(containerRef.current);
+    }
     window.addEventListener("resize", updateScale);
-    return () => window.removeEventListener("resize", updateScale);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", updateScale);
+    };
   }, [initBackground, resetGame]);
 
   // Main 60fps game loop
   useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d") ?? null;
     let lastTime = performance.now();
     let trailSpawnAcc = 0;
+
+    type FlappyLevelCache = {
+      levelIndex: number;
+      skyCanvas: HTMLCanvasElement | null;
+      beamGrad: CanvasGradient | null;
+      pylonGrad: CanvasGradient | null;
+      bodyGrad: CanvasGradient | null;
+      trafficAccentGrad: CanvasGradient | null;
+      trafficPinkGrad: CanvasGradient | null;
+      farSprites: Map<FarTower, HTMLCanvasElement>;
+      buildingSprites: Map<Building, HTMLCanvasElement>;
+    };
+    let levelCache: FlappyLevelCache | null = null;
+
+    const getLevelCache = (
+      renderCtx: CanvasRenderingContext2D,
+      levelIndex: number,
+      level: FlappyLevelConfig,
+      farTowers: FarTower[],
+      buildings: Building[],
+    ): FlappyLevelCache => {
+      if (levelCache && levelCache.levelIndex === levelIndex) {
+        return levelCache;
+      }
+
+      const skyCanvas = createOffscreenCanvas(GAME_W, GROUND_Y);
+      const sctx = skyCanvas?.getContext("2d");
+      if (skyCanvas && sctx) {
+        const skyGrad = sctx.createLinearGradient(0, 0, 0, GROUND_Y);
+        skyGrad.addColorStop(0, level.palette.bgSkyTop);
+        skyGrad.addColorStop(1, level.palette.bgSkyBottom);
+        sctx.fillStyle = skyGrad;
+        sctx.fillRect(0, 0, GAME_W, GROUND_Y);
+
+        sctx.strokeStyle = level.palette.accent;
+        sctx.globalAlpha = 0.05;
+        sctx.lineWidth = 1;
+        sctx.beginPath();
+        for (let gy = 80; gy < 240; gy += 40) {
+          sctx.moveTo(0, gy);
+          sctx.lineTo(GAME_W, gy);
+        }
+        sctx.stroke();
+
+        const sunX = GAME_W * 0.68;
+        const sunY = 195;
+        const sunR = 88;
+        sctx.globalAlpha = 1;
+        const sunHalo = sctx.createRadialGradient(sunX, sunY, sunR * 0.15, sunX, sunY, sunR * 2.5);
+        sunHalo.addColorStop(0, "rgba(255, 42, 133, 0.38)");
+        sunHalo.addColorStop(0.45, level.palette.pylonGlow);
+        sunHalo.addColorStop(1, "rgba(0, 0, 0, 0)");
+        sctx.fillStyle = sunHalo;
+        sctx.fillRect(sunX - sunR * 2.6, sunY - sunR * 2.6, sunR * 5.2, sunR * 5.2);
+
+        sctx.strokeStyle = level.palette.accent;
+        sctx.globalAlpha = 0.35;
+        sctx.lineWidth = 1.5;
+        sctx.beginPath();
+        sctx.arc(sunX, sunY, sunR + 13, 0, Math.PI * 2);
+        sctx.stroke();
+
+        sctx.strokeStyle = "#ff2a85";
+        sctx.globalAlpha = 0.25;
+        sctx.beginPath();
+        sctx.arc(sunX, sunY, sunR + 24, 0, Math.PI * 2);
+        sctx.stroke();
+
+        sctx.globalAlpha = 0.9;
+        const discGrad = sctx.createLinearGradient(sunX, sunY - sunR, sunX, sunY + sunR);
+        discGrad.addColorStop(0, "#fff07c");
+        discGrad.addColorStop(0.4, "#ff2a85");
+        discGrad.addColorStop(0.82, level.palette.accent);
+        discGrad.addColorStop(1, level.palette.citySilhouette);
+        sctx.fillStyle = discGrad;
+        sctx.beginPath();
+        sctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+        sctx.fill();
+
+        sctx.fillStyle = level.palette.bgSkyTop;
+        sctx.globalAlpha = 0.88;
+        for (let sl = 0; sl < 6; sl++) {
+          const sy = sunY + 6 + sl * 12;
+          sctx.fillRect(sunX - sunR - 2, sy, sunR * 2 + 4, 2.4 + sl * 1.15);
+        }
+
+        const mistGrad = sctx.createLinearGradient(0, GROUND_Y - 50, 0, GROUND_Y);
+        mistGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
+        mistGrad.addColorStop(1, level.palette.pylonGlow);
+        sctx.fillStyle = mistGrad;
+        sctx.globalAlpha = 0.48;
+        sctx.fillRect(0, GROUND_Y - 50, GAME_W, 50);
+        sctx.globalAlpha = 1;
+      }
+
+      const beamGrad = renderCtx.createLinearGradient(0, 0, 0, -340);
+      beamGrad.addColorStop(0, level.palette.pylonGlow);
+      beamGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+
+      const pylonGrad = renderCtx.createLinearGradient(0, 0, PYLON_WIDTH, 0);
+      pylonGrad.addColorStop(0, "#0b172a");
+      pylonGrad.addColorStop(0.2, level.palette.pylonFill);
+      pylonGrad.addColorStop(0.5, "#243b55");
+      pylonGrad.addColorStop(0.8, level.palette.pylonFill);
+      pylonGrad.addColorStop(1, "#0b172a");
+
+      const bodyGrad = renderCtx.createLinearGradient(-14, -13, 16, 13);
+      bodyGrad.addColorStop(0, "#f8fafc");
+      bodyGrad.addColorStop(0.5, "#94a3b8");
+      bodyGrad.addColorStop(1, "#1e293b");
+
+      const trafficAccentGrad = renderCtx.createLinearGradient(0, 0, -1, 0);
+      trafficAccentGrad.addColorStop(0, "#ffffff");
+      trafficAccentGrad.addColorStop(0.35, level.palette.accent);
+      trafficAccentGrad.addColorStop(1, "rgba(0,0,0,0)");
+
+      const trafficPinkGrad = renderCtx.createLinearGradient(0, 0, -1, 0);
+      trafficPinkGrad.addColorStop(0, "#ffffff");
+      trafficPinkGrad.addColorStop(0.35, "#ff2a6d");
+      trafficPinkGrad.addColorStop(1, "rgba(0,0,0,0)");
+
+      const farSprites = new Map<FarTower, HTMLCanvasElement>();
+      for (const ft of farTowers) {
+        const padTop = 40;
+        const spr = createOffscreenCanvas(ft.width + 4, ft.height + padTop);
+        const fctx = spr?.getContext("2d");
+        if (spr && fctx) {
+          const ox = 2;
+          const oy = padTop;
+          fctx.fillStyle = level.palette.bgSkyTop;
+          fctx.globalAlpha = 0.72;
+          fctx.fillRect(ox, oy, ft.width, ft.height);
+          if (ft.roofStyle === "pyramid") {
+            fctx.beginPath();
+            fctx.moveTo(ox, oy);
+            fctx.lineTo(ox + ft.width / 2, oy - 24);
+            fctx.lineTo(ox + ft.width, oy);
+            fctx.closePath();
+            fctx.fill();
+          } else if (ft.roofStyle === "spire") {
+            fctx.fillRect(ox + ft.width / 2 - 2, oy - 36, 4, 36);
+          } else if (ft.roofStyle === "stepped") {
+            fctx.fillRect(ox + ft.width * 0.2, oy - 16, ft.width * 0.6, 16);
+          }
+          fctx.strokeStyle = level.palette.accent;
+          fctx.globalAlpha = 0.28;
+          fctx.lineWidth = 1;
+          fctx.strokeRect(ox, oy, ft.width, ft.height);
+          farSprites.set(ft, spr);
+        }
+      }
+
+      const buildingSprites = new Map<Building, HTMLCanvasElement>();
+      for (const b of buildings) {
+        const padTop = 18;
+        const spr = createOffscreenCanvas(b.width + 4, b.height + padTop);
+        const bctx = spr?.getContext("2d");
+        if (spr && bctx) {
+          const ox = 2;
+          const oy = padTop;
+          bctx.fillStyle = level.palette.citySilhouette;
+          bctx.fillRect(ox, oy, b.width, b.height);
+          if (b.roofType === "bevel") {
+            bctx.beginPath();
+            bctx.moveTo(ox, oy);
+            bctx.lineTo(ox + 10, oy - 12);
+            bctx.lineTo(ox + b.width - 10, oy - 12);
+            bctx.lineTo(ox + b.width, oy);
+            bctx.closePath();
+            bctx.fill();
+          } else if (b.roofType === "crown") {
+            bctx.fillRect(ox + 6, oy - 9, b.width - 12, 9);
+          }
+          bctx.strokeStyle = level.palette.accent;
+          bctx.globalAlpha = 0.45;
+          bctx.lineWidth = 1.2;
+          bctx.strokeRect(ox, oy, b.width, b.height);
+          bctx.globalAlpha = 1;
+
+          for (const win of b.windows) {
+            if (win.on) {
+              bctx.fillStyle = win.bright ? "#ffffff" : level.palette.cityWindows;
+              bctx.globalAlpha = win.bright ? 0.82 : 0.56;
+              bctx.fillRect(ox + win.x, oy + win.y, 4, 6);
+            }
+          }
+          bctx.globalAlpha = 1;
+
+          if (b.signText && b.width >= 54) {
+            const sx = ox + 6;
+            const sy = oy + 18;
+            const sw = b.width - 12;
+            const sh = 14;
+            bctx.fillStyle = "rgba(4, 9, 20, 0.85)";
+            bctx.fillRect(sx, sy, sw, sh);
+            bctx.strokeStyle = level.palette.accent;
+            bctx.lineWidth = 1;
+            bctx.strokeRect(sx, sy, sw, sh);
+            bctx.fillStyle = level.palette.accent;
+            bctx.font = `bold 8px "${EMBEDDED_FAMILY}", monospace`;
+            bctx.textAlign = "center";
+            bctx.textBaseline = "middle";
+            bctx.fillText(b.signText, sx + sw / 2, sy + sh / 2 + 0.5);
+          }
+          buildingSprites.set(b, spr);
+        }
+      }
+
+      levelCache = {
+        levelIndex,
+        skyCanvas,
+        beamGrad,
+        pylonGrad,
+        bodyGrad,
+        trafficAccentGrad,
+        trafficPinkGrad,
+        farSprites,
+        buildingSprites,
+      };
+      return levelCache;
+    };
 
     function drawCyberModalBox(
       ctx: CanvasRenderingContext2D,
@@ -721,11 +953,13 @@ export default function FlappyGame({ onExit }: FlappyGameProps) {
     }
 
     const loop = (currentTime: number) => {
+      if (typeof document !== "undefined" && document.hidden) {
+        animationFrameRef.current = null;
+        return;
+      }
       const { dt, frameScale } = computeArcadeTimeStep(currentTime, lastTime);
       lastTime = currentTime;
 
-      const canvas = canvasRef.current;
-      const ctx = canvas?.getContext("2d");
       const s = gameState.current;
 
       if (ctx) {
@@ -1008,25 +1242,12 @@ export default function FlappyGame({ onExit }: FlappyGameProps) {
           ctx.translate(ox, oy);
         }
 
-        // A. Deep Atmospheric Sky Gradient
-        const skyGrad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
-        skyGrad.addColorStop(0, level.palette.bgSkyTop);
-        skyGrad.addColorStop(1, level.palette.bgSkyBottom);
-        ctx.fillStyle = skyGrad;
-        ctx.fillRect(0, 0, GAME_W, GROUND_Y);
+        const cache = getLevelCache(ctx, s.levelIndex, level, s.farTowers, s.buildings);
 
-        // Subtle atmospheric grid lines in upper sky
-        ctx.save();
-        ctx.strokeStyle = level.palette.accent;
-        ctx.globalAlpha = 0.05;
-        ctx.lineWidth = 1;
-        for (let gy = 80; gy < 240; gy += 40) {
-          ctx.beginPath();
-          ctx.moveTo(0, gy);
-          ctx.lineTo(GAME_W, gy);
-          ctx.stroke();
+        // A & C & H. Pre-baked Deep Atmospheric Sky, Reactor Sun Halo, Scanlines & Horizon Mist
+        if (cache.skyCanvas) {
+          ctx.drawImage(cache.skyCanvas, 0, 0);
         }
-        ctx.restore();
 
         // B. Multi-Depth Twinkling Stars
         for (const star of s.stars) {
@@ -1037,94 +1258,23 @@ export default function FlappyGame({ onExit }: FlappyGameProps) {
         }
         ctx.globalAlpha = 1.0;
 
-        // C. Synthwave Horizon Sun / Singularity Reactor
-        const sunX = GAME_W * 0.68;
-        const sunY = 195;
-        const sunR = 88;
-        ctx.save();
-        const sunHalo = ctx.createRadialGradient(sunX, sunY, sunR * 0.15, sunX, sunY, sunR * 2.5);
-        sunHalo.addColorStop(0, "rgba(255, 42, 133, 0.38)");
-        sunHalo.addColorStop(0.45, level.palette.pylonGlow);
-        sunHalo.addColorStop(1, "rgba(0, 0, 0, 0)");
-        ctx.fillStyle = sunHalo;
-        ctx.fillRect(sunX - sunR * 2.6, sunY - sunR * 2.6, sunR * 5.2, sunR * 5.2);
-
-        // Dual outer orbital telemetry rings
-        ctx.strokeStyle = level.palette.accent;
-        ctx.globalAlpha = 0.35;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(sunX, sunY, sunR + 13, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.strokeStyle = "#ff2a85";
-        ctx.globalAlpha = 0.25;
-        ctx.beginPath();
-        ctx.arc(sunX, sunY, sunR + 24, 0, Math.PI * 2);
-        ctx.stroke();
-
-        // Segmented sun disc
-        ctx.globalAlpha = 0.9;
-        const discGrad = ctx.createLinearGradient(sunX, sunY - sunR, sunX, sunY + sunR);
-        discGrad.addColorStop(0, "#fff07c");
-        discGrad.addColorStop(0.4, "#ff2a85");
-        discGrad.addColorStop(0.82, level.palette.accent);
-        discGrad.addColorStop(1, level.palette.citySilhouette);
-        ctx.fillStyle = discGrad;
-        ctx.beginPath();
-        ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Horizontal scanline slices on lower half
-        ctx.fillStyle = level.palette.bgSkyTop;
-        ctx.globalAlpha = 0.88;
-        for (let sl = 0; sl < 6; sl++) {
-          const sy = sunY + 6 + sl * 12;
-          ctx.fillRect(sunX - sunR - 2, sy, sunR * 2 + 4, 2.4 + sl * 1.15);
-        }
-        ctx.restore();
-
-        // D. Layer 1: Far Arcology Megastructures
-        ctx.save();
+        // D. Layer 1: Far Arcology Megastructures (Offscreen Sprite Cache)
         for (const ft of s.farTowers) {
-          const fy = GROUND_Y - ft.height;
-          ctx.fillStyle = level.palette.bgSkyTop;
-          ctx.globalAlpha = 0.72;
-          ctx.fillRect(ft.x, fy, ft.width, ft.height);
-
-          if (ft.roofStyle === "pyramid") {
-            ctx.beginPath();
-            ctx.moveTo(ft.x, fy);
-            ctx.lineTo(ft.x + ft.width / 2, fy - 24);
-            ctx.lineTo(ft.x + ft.width, fy);
-            ctx.closePath();
-            ctx.fill();
-          } else if (ft.roofStyle === "spire") {
-            ctx.fillRect(ft.x + ft.width / 2 - 2, fy - 36, 4, 36);
-          } else if (ft.roofStyle === "stepped") {
-            ctx.fillRect(ft.x + ft.width * 0.2, fy - 16, ft.width * 0.6, 16);
+          const spr = cache.farSprites.get(ft);
+          if (spr) {
+            ctx.drawImage(spr, ft.x - 2, GROUND_Y - ft.height - 40);
           }
-
-          ctx.strokeStyle = level.palette.accent;
-          ctx.globalAlpha = 0.28;
-          ctx.lineWidth = 1;
-          ctx.strokeRect(ft.x, fy, ft.width, ft.height);
         }
-        ctx.restore();
 
-        // E. Nocturnal Sweeping Sky Searchlights
-        ctx.save();
+        // E. Nocturnal Sweeping Sky Searchlights (Cached beamGrad)
+        ctx.fillStyle = cache.beamGrad ?? level.palette.pylonGlow;
+        ctx.globalAlpha = 0.32;
         for (let bIdx = 0; bIdx < 3; bIdx++) {
           const baseX = 180 + bIdx * 280;
           const sweepAngle = Math.sin(currentTime * 0.0008 + bIdx * 2.1) * 0.32;
           ctx.save();
           ctx.translate(baseX, GROUND_Y - 60);
           ctx.rotate(sweepAngle);
-          const beamGrad = ctx.createLinearGradient(0, 0, 0, -340);
-          beamGrad.addColorStop(0, level.palette.pylonGlow);
-          beamGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
-          ctx.fillStyle = beamGrad;
-          ctx.globalAlpha = 0.32;
           ctx.beginPath();
           ctx.moveTo(-8, 0);
           ctx.lineTo(-54, -340);
@@ -1134,51 +1284,30 @@ export default function FlappyGame({ onExit }: FlappyGameProps) {
           ctx.fill();
           ctx.restore();
         }
-        ctx.restore();
+        ctx.globalAlpha = 1.0;
 
-        // F. Aerial Spinner Traffic Streaks
-        ctx.save();
+        // F. Aerial Spinner Traffic Streaks (Cached Unit Gradients)
+        ctx.lineWidth = 2;
         for (const tr of s.traffic) {
-          const tailColor = tr.isAccent ? level.palette.accent : "#ff2a6d";
-          const tGrad = ctx.createLinearGradient(tr.x, tr.y, tr.x - tr.len * tr.dir, tr.y);
-          tGrad.addColorStop(0, "#ffffff");
-          tGrad.addColorStop(0.35, tailColor);
-          tGrad.addColorStop(1, "rgba(0,0,0,0)");
-          ctx.strokeStyle = tGrad;
-          ctx.lineWidth = 2;
+          ctx.save();
+          ctx.translate(tr.x, tr.y);
+          ctx.scale(tr.len * tr.dir, 1);
+          ctx.strokeStyle = (tr.isAccent ? cache.trafficAccentGrad : cache.trafficPinkGrad) ?? level.palette.accent;
           ctx.beginPath();
-          ctx.moveTo(tr.x, tr.y);
-          ctx.lineTo(tr.x - tr.len * tr.dir, tr.y);
+          ctx.moveTo(0, 0);
+          ctx.lineTo(-1, 0);
           ctx.stroke();
+          ctx.restore();
         }
-        ctx.restore();
 
-        // G. Layer 2: Mid-Ground Cyber Skyline
+        // G. Layer 2: Mid-Ground Cyber Skyline (Offscreen Sprite Cache)
         for (const b of s.buildings) {
           const by = GROUND_Y - b.height;
-          ctx.fillStyle = level.palette.citySilhouette;
-          ctx.fillRect(b.x, by, b.width, b.height);
-
-          // Roof details
-          if (b.roofType === "bevel") {
-            ctx.beginPath();
-            ctx.moveTo(b.x, by);
-            ctx.lineTo(b.x + 10, by - 12);
-            ctx.lineTo(b.x + b.width - 10, by - 12);
-            ctx.lineTo(b.x + b.width, by);
-            ctx.closePath();
-            ctx.fill();
-          } else if (b.roofType === "crown") {
-            ctx.fillRect(b.x + 6, by - 9, b.width - 12, 9);
+          const spr = cache.buildingSprites.get(b);
+          if (spr) {
+            ctx.drawImage(spr, b.x - 2, by - 18);
           }
-
-          ctx.strokeStyle = level.palette.accent;
-          ctx.globalAlpha = 0.45;
-          ctx.lineWidth = 1.2;
-          ctx.strokeRect(b.x, by, b.width, b.height);
-          ctx.globalAlpha = 1.0;
-
-          // Roof antenna beacon
+          // Animated Roof antenna beacon
           if (b.width > 52 || b.roofType === "antenna") {
             ctx.fillStyle = level.palette.cityWindows;
             ctx.fillRect(b.x + b.width / 2 - 1, by - 10, 2, 10);
@@ -1187,46 +1316,7 @@ export default function FlappyGame({ onExit }: FlappyGameProps) {
               ctx.fillRect(b.x + b.width / 2 - 2, by - 13, 4, 3);
             }
           }
-
-          // Windows
-          for (const win of b.windows) {
-            if (win.on) {
-              ctx.fillStyle = win.bright ? "#ffffff" : level.palette.cityWindows;
-              ctx.globalAlpha = win.bright ? 0.82 : 0.56;
-              ctx.fillRect(b.x + win.x, by + win.y, 4, 6);
-            }
-          }
-          ctx.globalAlpha = 1.0;
-
-          // Rooftop / Facade Hologram Sign
-          if (b.signText && b.width >= 54) {
-            ctx.save();
-            const sx = b.x + 6;
-            const sy = by + 18;
-            const sw = b.width - 12;
-            const sh = 14;
-            ctx.fillStyle = "rgba(4, 9, 20, 0.85)";
-            ctx.fillRect(sx, sy, sw, sh);
-            ctx.strokeStyle = level.palette.accent;
-            ctx.lineWidth = 1;
-            ctx.strokeRect(sx, sy, sw, sh);
-            ctx.fillStyle = level.palette.accent;
-            ctx.font = `bold 8px "${EMBEDDED_FAMILY}", monospace`;
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(b.signText, sx + sw / 2, sy + sh / 2 + 0.5);
-            ctx.restore();
-          }
         }
-
-        // H. Horizon Neon Mist Glow
-        const mistGrad = ctx.createLinearGradient(0, GROUND_Y - 50, 0, GROUND_Y);
-        mistGrad.addColorStop(0, "rgba(0, 0, 0, 0)");
-        mistGrad.addColorStop(1, level.palette.pylonGlow);
-        ctx.fillStyle = mistGrad;
-        ctx.globalAlpha = 0.48;
-        ctx.fillRect(0, GROUND_Y - 50, GAME_W, 50);
-        ctx.globalAlpha = 1.0;
 
         // I. Laser Conduit Pylons & Gate Portals
         for (const pylon of s.pylons) {
@@ -1244,24 +1334,17 @@ export default function FlappyGame({ onExit }: FlappyGameProps) {
           ctx.fillRect(px - 4, botY, PYLON_WIDTH + 8, botH);
           ctx.globalAlpha = 1.0;
 
-          // 3D Cylindrical Metallic Shading Gradient
-          const pylonGrad = ctx.createLinearGradient(px, 0, px + PYLON_WIDTH, 0);
-          pylonGrad.addColorStop(0, "#0b172a");
-          pylonGrad.addColorStop(0.2, level.palette.pylonFill);
-          pylonGrad.addColorStop(0.5, "#243b55");
-          pylonGrad.addColorStop(0.8, level.palette.pylonFill);
-          pylonGrad.addColorStop(1, "#0b172a");
+          // 3D Cylindrical Metallic Shading Gradient (translated cached gradient)
+          ctx.save();
+          ctx.translate(px, 0);
+          ctx.fillStyle = cache.pylonGrad ?? level.palette.pylonFill;
+          ctx.fillRect(0, topStart, PYLON_WIDTH, topH - topStart);
+          ctx.fillRect(0, botY, PYLON_WIDTH, botH);
+          ctx.restore();
 
-          // 1. Top Pylon Body
-          ctx.fillStyle = pylonGrad;
-          ctx.fillRect(px, topStart, PYLON_WIDTH, topH - topStart);
           ctx.strokeStyle = level.palette.pylonBorder;
           ctx.lineWidth = 2.4;
           ctx.strokeRect(px, topStart, PYLON_WIDTH, topH - topStart);
-
-          // 2. Bottom Pylon Body
-          ctx.fillStyle = pylonGrad;
-          ctx.fillRect(px, botY, PYLON_WIDTH, botH);
           ctx.strokeRect(px, botY, PYLON_WIDTH, botH);
 
           // 3. Glowing Interior Plasma Core Tube & Circuit Ribs
@@ -1483,11 +1566,7 @@ export default function FlappyGame({ onExit }: FlappyGameProps) {
           ctx.fill();
 
           // 2. Aerodynamic Cyber Fuselage
-          const bodyGrad = ctx.createLinearGradient(-14, -13, 16, 13);
-          bodyGrad.addColorStop(0, "#f8fafc");
-          bodyGrad.addColorStop(0.5, "#94a3b8");
-          bodyGrad.addColorStop(1, "#1e293b");
-          ctx.fillStyle = bodyGrad;
+          ctx.fillStyle = cache.bodyGrad ?? "#94a3b8";
 
           ctx.beginPath();
           ctx.moveTo(19, 0); // nose cone
@@ -1580,10 +1659,30 @@ export default function FlappyGame({ onExit }: FlappyGameProps) {
       animationFrameRef.current = requestAnimationFrame(loop);
     };
 
-    animationFrameRef.current = requestAnimationFrame(loop);
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (animationFrameRef.current !== null) {
+          cancelAnimationFrame(animationFrameRef.current);
+          animationFrameRef.current = null;
+        }
+      } else if (animationFrameRef.current === null) {
+        lastTime = performance.now();
+        animationFrameRef.current = requestAnimationFrame(loop);
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
+    if (typeof document === "undefined" || !document.hidden) {
+      animationFrameRef.current = requestAnimationFrame(loop);
+    }
     return () => {
       if (animationFrameRef.current !== null) {
         cancelAnimationFrame(animationFrameRef.current);
+      }
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
       }
     };
   }, [spawnPylonAt, startLevel]);
@@ -1613,7 +1712,6 @@ export default function FlappyGame({ onExit }: FlappyGameProps) {
         style={{
           display: "block",
           imageRendering: "pixelated",
-          boxShadow: "0 0 24px rgba(0, 240, 255, 0.15)",
         }}
       />
     </div>

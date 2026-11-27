@@ -20,6 +20,12 @@ import {
 } from "./snakeLevels";
 import { EMBEDDED_FONT_FAMILY as EMBEDDED_FAMILY, ensureEmbeddedFont } from "@/features/arcade/utils/arcadeFont";
 import { computeArcadeTimeStep } from "@/features/arcade/utils/arcadeTimeStep";
+import {
+  createOffscreenCanvas,
+  getArcadePixelRatio,
+  isCoarseOrNarrowViewport,
+  observeReducedMotion,
+} from "@/features/arcade/utils/arcadeCanvas";
 
 export type GameMode = "READY" | "RUNNING" | "PAUSED" | "LEVEL_CLEAR" | "VICTORY" | "GAME_OVER";
 
@@ -100,7 +106,15 @@ export default function SnakeGame(props: SnakeGameProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const gameRef = useRef<SnakeGameState | null>(null);
   const layoutRef = useRef({ cw: GAME_W, ch: GAME_H, ox: 0, oy: 0, s: 1 });
+  const levelBgCacheRef = useRef<{ levelIndex: number; canvas: HTMLCanvasElement } | null>(null);
+  const reducedMotionRef = useRef(false);
   const optsRef = useRef({ onExit, fontFamily, fontUrl });
+
+  useEffect(() => {
+    return observeReducedMotion((reduced) => {
+      reducedMotionRef.current = reduced;
+    });
+  }, []);
 
   useLayoutEffect(() => {
     optsRef.current = { onExit, fontFamily, fontUrl };
@@ -127,7 +141,8 @@ export default function SnakeGame(props: SnakeGameProps) {
   const spawnParticles = useCallback((x: number, y: number, color: string, count = 25) => {
     const g = gameRef.current;
     if (!g) return;
-    for (let i = 0; i < count; i++) {
+    const actualCount = isCoarseOrNarrowViewport() ? Math.min(count, 12) : count;
+    for (let i = 0; i < actualCount; i++) {
       const angle = Math.random() * Math.PI * 2;
       const speed = Math.random() * 4 + 1.5;
       g.particles.push({
@@ -348,80 +363,91 @@ export default function SnakeGame(props: SnakeGameProps) {
     const ff = optsRef.current.fontFamily || `"${EMBEDDED_FAMILY}", ui-monospace, monospace`;
     const curLevel = SNAKE_LEVELS[g.levelIndex] ?? SNAKE_LEVELS[0];
 
-    // 1. Draw Arena Grid lines
-    ctx.strokeStyle = SNAKE_PALETTE.grid;
-    ctx.lineWidth = 1;
-    for (let c = 1; c < GRID_COLS; c++) {
-      ctx.beginPath();
-      ctx.moveTo(c * CELL_SIZE, HUD_ROWS * CELL_SIZE);
-      ctx.lineTo(c * CELL_SIZE, GAME_H);
-      ctx.stroke();
+    // 1 & 2. Pre-rendered Arena Grid lines + Level Walls (Offscreen Cache)
+    let levelBg = levelBgCacheRef.current;
+    if (!levelBg || levelBg.levelIndex !== g.levelIndex) {
+      const off = createOffscreenCanvas(GAME_W, GAME_H);
+      const octx = off?.getContext("2d");
+      if (off && octx) {
+        octx.fillStyle = SNAKE_PALETTE.bg;
+        octx.fillRect(0, 0, GAME_W, GAME_H);
+
+        octx.strokeStyle = SNAKE_PALETTE.grid;
+        octx.lineWidth = 1;
+        octx.beginPath();
+        for (let c = 1; c < GRID_COLS; c++) {
+          octx.moveTo(c * CELL_SIZE, HUD_ROWS * CELL_SIZE);
+          octx.lineTo(c * CELL_SIZE, GAME_H);
+        }
+        for (let r = HUD_ROWS + 1; r < GRID_ROWS; r++) {
+          octx.moveTo(0, r * CELL_SIZE);
+          octx.lineTo(GAME_W, r * CELL_SIZE);
+        }
+        octx.stroke();
+
+        for (const w of g.walls) {
+          const wx = w.x * CELL_SIZE;
+          const wy = w.y * CELL_SIZE;
+          octx.fillStyle = SNAKE_PALETTE.wallPrimary;
+          octx.fillRect(wx, wy, CELL_SIZE, CELL_SIZE);
+
+          octx.fillStyle = SNAKE_PALETTE.wallBorder;
+          octx.fillRect(wx, wy, CELL_SIZE, 2);
+          octx.fillRect(wx, wy, 2, CELL_SIZE);
+
+          octx.fillStyle = SNAKE_PALETTE.wallShadow;
+          octx.fillRect(wx, wy + CELL_SIZE - 2, CELL_SIZE, 2);
+          octx.fillRect(wx + CELL_SIZE - 2, wy, 2, CELL_SIZE);
+        }
+
+        levelBg = { levelIndex: g.levelIndex, canvas: off };
+        levelBgCacheRef.current = levelBg;
+      }
     }
-    for (let r = HUD_ROWS + 1; r < GRID_ROWS; r++) {
-      ctx.beginPath();
-      ctx.moveTo(0, r * CELL_SIZE);
-      ctx.lineTo(GAME_W, r * CELL_SIZE);
-      ctx.stroke();
+
+    if (levelBg) {
+      ctx.drawImage(levelBg.canvas, 0, 0);
     }
 
-    // 2. Draw Walls
-    for (const w of g.walls) {
-      const wx = w.x * CELL_SIZE;
-      const wy = w.y * CELL_SIZE;
-      ctx.fillStyle = SNAKE_PALETTE.wallPrimary;
-      ctx.fillRect(wx, wy, CELL_SIZE, CELL_SIZE);
-
-      // Bevel highlights & shadow
-      ctx.fillStyle = SNAKE_PALETTE.wallBorder;
-      ctx.fillRect(wx, wy, CELL_SIZE, 2);
-      ctx.fillRect(wx, wy, 2, CELL_SIZE);
-
-      ctx.fillStyle = SNAKE_PALETTE.wallShadow;
-      ctx.fillRect(wx, wy + CELL_SIZE - 2, CELL_SIZE, 2);
-      ctx.fillRect(wx + CELL_SIZE - 2, wy, 2, CELL_SIZE);
-    }
-
-    // 3. Draw Golden Bonus Food if active
+    // 3. Draw Golden Bonus Food if active (halo circle instead of expensive shadowBlur)
     const now = performance.now();
     if (g.bonusFood) {
       const bx = g.bonusFood.pos.x * CELL_SIZE + CELL_SIZE / 2;
       const by = g.bonusFood.pos.y * CELL_SIZE + CELL_SIZE / 2;
       const remainingRatio = Math.max(0, (g.bonusFood.expiresAt - now) / g.bonusFood.duration);
 
-      // Outer pulsing glow
-      const pulse = Math.sin(now / 150) * 2 + 8;
-      ctx.save();
-      ctx.shadowBlur = pulse;
-      ctx.shadowColor = SNAKE_PALETTE.goldenApple;
+      const pulseRadius = CELL_SIZE / 2 + 2 + Math.sin(now / 150) * 1.5;
+      ctx.globalAlpha = 0.22;
       ctx.fillStyle = SNAKE_PALETTE.goldenApple;
+      ctx.beginPath();
+      ctx.arc(bx, by, pulseRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
 
-      // Draw Diamond Apple
+      ctx.fillStyle = SNAKE_PALETTE.goldenApple;
       ctx.beginPath();
       ctx.arc(bx, by, CELL_SIZE / 2.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Countdown timer ring
-      ctx.shadowBlur = 0;
       ctx.strokeStyle = SNAKE_PALETTE.goldenGlow;
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(bx, by, CELL_SIZE / 2 + 1, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * remainingRatio);
       ctx.stroke();
 
-      // Golden sparkle core
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
       ctx.arc(bx - 2, by - 2, 2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
     }
 
-    // 4. Draw Regular Food
+    // 4. Draw Regular Food (lightweight outer halo, zero shadowBlur)
     const fx = g.food.pos.x * CELL_SIZE;
     const fy = g.food.pos.y * CELL_SIZE;
-    ctx.save();
-    ctx.shadowBlur = 15;
-    ctx.shadowColor = g.food.color;
+    ctx.globalAlpha = 0.24;
+    ctx.fillStyle = g.food.color;
+    ctx.fillRect(fx - 1, fy - 1, CELL_SIZE + 2, CELL_SIZE + 2);
+    ctx.globalAlpha = 1;
     ctx.fillStyle = g.food.color;
     ctx.beginPath();
     ctx.roundRect(fx + 2, fy + 2, CELL_SIZE - 4, CELL_SIZE - 4, 4);
@@ -432,7 +458,6 @@ export default function SnakeGame(props: SnakeGameProps) {
     ctx.beginPath();
     ctx.arc(fx + 6, fy + 6, 2, 0, Math.PI * 2);
     ctx.fill();
-    ctx.restore();
 
     // 5. Draw Snake
     for (let i = g.snake.length - 1; i >= 0; i--) {
@@ -441,15 +466,16 @@ export default function SnakeGame(props: SnakeGameProps) {
       const sy = pt.y * CELL_SIZE;
 
       if (i === 0) {
-        // Head with directional eyes
-        ctx.save();
-        ctx.shadowBlur = 14;
-        ctx.shadowColor = SNAKE_PALETTE.snakeHead;
+        // Head with crisp halo & directional eyes (zero shadowBlur)
+        ctx.globalAlpha = 0.22;
+        ctx.fillStyle = SNAKE_PALETTE.snakeHead;
+        ctx.fillRect(sx - 1, sy - 1, CELL_SIZE + 2, CELL_SIZE + 2);
+        ctx.globalAlpha = 1;
+
         ctx.fillStyle = SNAKE_PALETTE.snakeHead;
         ctx.beginPath();
         ctx.roundRect(sx + 1, sy + 1, CELL_SIZE - 2, CELL_SIZE - 2, 5);
         ctx.fill();
-        ctx.restore();
 
         // Directional eyes
         ctx.fillStyle = SNAKE_PALETTE.snakeEye;
@@ -555,8 +581,7 @@ export default function SnakeGame(props: SnakeGameProps) {
     ctx.fillText(`${g.foodsEatenInLevel}/${curLevel.foodTarget}`, GAME_W - 16, 28);
 
     // 8. Overlays & Game State Prompts
-    const reducedMotion =
-      typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    const reducedMotion = reducedMotionRef.current;
     const blink = reducedMotion || performance.now() % 1000 < 500;
 
     if (g.mode === "READY") {
@@ -679,7 +704,7 @@ export default function SnakeGame(props: SnakeGameProps) {
     let ch = wrap.clientHeight;
     if (!cw || cw < 1) cw = GAME_W;
     if (!ch || ch < 1) ch = Math.round(cw * (GAME_H / GAME_W));
-    const dpr = Math.min(3, Math.max(1, typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1));
+    const dpr = getArcadePixelRatio();
     const bw = Math.round(cw * dpr);
     const bh = Math.round(ch * dpr);
     if (canvas.width !== bw || canvas.height !== bh) {
@@ -717,6 +742,10 @@ export default function SnakeGame(props: SnakeGameProps) {
     let raf = 0;
     let lastFrameTime = performance.now();
     const loop = (time: number) => {
+      if (typeof document !== "undefined" && document.hidden) {
+        raf = 0;
+        return;
+      }
       const { frameScale } = computeArcadeTimeStep(time, lastFrameTime);
       lastFrameTime = time;
       const g = gameRef.current;
@@ -730,7 +759,27 @@ export default function SnakeGame(props: SnakeGameProps) {
       draw(frameScale);
       raf = requestAnimationFrame(loop);
     };
-    raf = requestAnimationFrame(loop);
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+      } else if (!raf) {
+        lastFrameTime = performance.now();
+        const g = gameRef.current;
+        if (g) g.lastTick = lastFrameTime;
+        raf = requestAnimationFrame(loop);
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
+    if (typeof document === "undefined" || !document.hidden) {
+      raf = requestAnimationFrame(loop);
+    }
 
     const wrap = wrapRef.current;
     let ro: ResizeObserver | null = null;
@@ -743,8 +792,11 @@ export default function SnakeGame(props: SnakeGameProps) {
     }
 
     return () => {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
       ro?.disconnect();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
     };
   }, [ensureGame, relayout, draw, updateGameTick]);
 

@@ -6,6 +6,39 @@ class TetrisAudioEngine {
   private isMuted = false;
   private musicTimer: number | null = null;
   private currentNoteIndex = 0;
+  private pausedByVisibility = false;
+  private visibilityBound = false;
+
+  private ensureVisibilityListener(): void {
+    if (this.visibilityBound || typeof document === "undefined") return;
+    this.visibilityBound = true;
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (this.isMusicPlaying) {
+          this.pausedByVisibility = true;
+          if (this.musicTimer !== null) {
+            window.clearTimeout(this.musicTimer);
+            this.musicTimer = null;
+          }
+        }
+        if (this.ctx && this.ctx.state === "running") {
+          this.ctx.suspend().catch(() => {});
+        }
+      } else if (this.pausedByVisibility) {
+        this.pausedByVisibility = false;
+        if (this.isMusicPlaying && !this.isMuted) {
+          this.scheduleNextNote();
+        }
+      }
+    });
+  }
+
+  public suspend(): void {
+    this.stopMusic();
+    if (this.ctx && this.ctx.state === "running") {
+      this.ctx.suspend().catch(() => {});
+    }
+  }
 
   // Iconic Tetris Theme A (Korobeiniki) Melody
   // [frequency in Hz, duration in 16th notes]
@@ -300,6 +333,8 @@ class TetrisAudioEngine {
 
   public startMusic(): void {
     if (this.isMuted || this.isMusicPlaying) return;
+    this.ensureVisibilityListener();
+    this.pausedByVisibility = false;
     this.isMusicPlaying = true;
     this.currentNoteIndex = 0;
     this.scheduleNextNote();
@@ -307,6 +342,7 @@ class TetrisAudioEngine {
 
   public stopMusic(): void {
     this.isMusicPlaying = false;
+    this.pausedByVisibility = false;
     if (this.musicTimer !== null) {
       window.clearTimeout(this.musicTimer);
       this.musicTimer = null;

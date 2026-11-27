@@ -117,10 +117,14 @@
   color: #ffffff;
 }
 
-.trigger:focus,
-.trigger:focus-visible {
+.trigger:focus {
   outline: none;
   box-shadow: none;
+}
+
+.trigger:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.9);
+  outline-offset: 2px;
 }
 
 .trigger[data-state="active"] {
@@ -168,6 +172,16 @@
 
 .content:focus-visible {
   outline: none;
+}
+
+@media (pointer: coarse) {
+  .trigger {
+    min-height: 44px;
+  }
+
+  .scrollButton {
+    width: 44px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

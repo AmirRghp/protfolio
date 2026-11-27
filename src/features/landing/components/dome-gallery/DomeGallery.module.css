@@ -789,3 +789,17 @@
     transform: none;
   }
 }
+
+@media (pointer: coarse), (max-width: 1024px) {
+  .tileStackChip,
+  .hintBadge,
+  .nudgeGroup,
+  .modalMediaCloseBtn {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .modalCard {
+    will-change: transform, opacity;
+  }
+}

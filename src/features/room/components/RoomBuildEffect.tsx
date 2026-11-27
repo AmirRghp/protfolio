@@ -357,6 +357,7 @@ export class RoomBlueprintPipeline {
   private supplementaryMats: { group: RoomBuildItemGroup; mat: ShaderMaterial }[] = [];
   private supplementaryGeos: BufferGeometry[] = [];
   private trackedMeshCount = -1;
+  private syncedWhenReady = false;
   private clearColorBackup = new Color();
 
   constructor(width: number, height: number) {
@@ -490,9 +491,20 @@ export class RoomBlueprintPipeline {
     }
   }
 
-  render(gl: WebGLRenderer, sourceScene: Scene, camera: Object3D, buildState: RoomBuildState) {
+  render(
+    gl: WebGLRenderer,
+    sourceScene: Scene,
+    camera: Object3D,
+    buildState: RoomBuildState,
+    modelsReady = false,
+  ) {
     sourceScene.updateMatrixWorld(true);
-    this.syncWithScene(sourceScene);
+    if (!modelsReady || !this.syncedWhenReady) {
+      this.syncWithScene(sourceScene);
+      if (modelsReady && this.trackedMeshCount > 0) {
+        this.syncedWhenReady = true;
+      }
+    }
 
     for (const entry of this.entries) {
       const groupProg = buildState.itemProgress[entry.group];

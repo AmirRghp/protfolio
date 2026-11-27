@@ -1,4 +1,5 @@
 import { getAssetUrl } from "@/core/utils/assetUrl";
+import { observeReducedMotion } from "@/core/utils/responsive";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import {
@@ -161,6 +162,13 @@ export default function OiiaCat({
   const spinAngleRef = useRef(CAT_REST_ROTATION_Y);
   const danceTimeRef = useRef(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const reducedMotionRef = useRef(false);
+
+  useEffect(() => {
+    return observeReducedMotion((reduced) => {
+      reducedMotionRef.current = reduced;
+    });
+  }, []);
 
   // Soft ambient occlusion contact shadow texture conforming to loaf footprint
   const shadowTexture = useMemo(() => createLoafShadowTexture(), []);
@@ -264,9 +272,7 @@ export default function OiiaCat({
   }, []);
 
   useFrame((_, delta) => {
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reducedMotion = reducedMotionRef.current;
 
     // Strict clamp when out of room overview
     if (destination !== "room") {

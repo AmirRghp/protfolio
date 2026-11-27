@@ -1,8 +1,16 @@
-import { renderToStaticMarkup } from "react-dom/server";
+import type { ReactElement } from "react";
+import { renderToReadableStream } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { portfolioContent } from "@/data/content";
 import { setDeviceSnapshotForTesting } from "@/core";
+
+async function renderToHtmlAsync(element: ReactElement): Promise<string> {
+  const stream = await renderToReadableStream(element);
+  await stream.allReady;
+  const html = await new Response(stream).text();
+  return html.replace(/<!--[\s\S]*?-->/g, "");
+}
 
 describe("portfolio entry page", () => {
   afterEach(() => {
@@ -11,8 +19,8 @@ describe("portfolio entry page", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders the owner's name and current role as semantic content", () => {
-    const html = renderToStaticMarkup(<App />);
+  it("renders the owner's name and current role as semantic content", async () => {
+    const html = await renderToHtmlAsync(<App />);
 
     expect(html).toContain('<main class="intro"');
     expect(html).toContain("ldNavGlass");
@@ -22,8 +30,8 @@ describe("portfolio entry page", () => {
     expect(html).toContain(portfolioContent.owner.role);
   });
 
-  it("renders every experience entry and project from the shared content", () => {
-    const html = renderToStaticMarkup(<App />);
+  it("renders every experience entry and project from the shared content", async () => {
+    const html = await renderToHtmlAsync(<App />);
 
     for (const role of portfolioContent.owner.experience) {
       expect(html).toContain(role.company);
@@ -56,14 +64,14 @@ describe("portfolio entry page", () => {
     ]);
   });
 
-  it("renders the black lanyard loading overlay with English pull-down prompt on initial load", () => {
-    const html = renderToStaticMarkup(<App />);
+  it("renders the black lanyard loading overlay with English pull-down prompt on initial load", async () => {
+    const html = await renderToHtmlAsync(<App />);
 
     expect(html).toContain('data-testid="lanyard-intro"');
     expect(html).toContain("Pull down to enter");
   });
 
-  it("completely unmounts RoomPreview, disables MagicCursor, and forces flat view on mobile", () => {
+  it("completely unmounts RoomPreview, disables MagicCursor, and forces flat view on mobile", async () => {
     setDeviceSnapshotForTesting({
       isMobile: true,
       isTablet: false,
@@ -73,7 +81,7 @@ describe("portfolio entry page", () => {
       allowRoom3D: false,
     });
 
-    const html = renderToStaticMarkup(<App />);
+    const html = await renderToHtmlAsync(<App />);
 
     // View mode is forced to flat
     expect(html).toContain('data-view-mode="flat"');
@@ -90,7 +98,7 @@ describe("portfolio entry page", () => {
     expect(html).not.toContain("Enter The Room");
   });
 
-  it("completely unmounts RoomPreview and disables MagicCursor on touch tablets (e.g. iPad)", () => {
+  it("completely unmounts RoomPreview and disables MagicCursor on touch tablets (e.g. iPad)", async () => {
     setDeviceSnapshotForTesting({
       isMobile: false,
       isTablet: true,
@@ -100,7 +108,7 @@ describe("portfolio entry page", () => {
       allowRoom3D: false,
     });
 
-    const html = renderToStaticMarkup(<App />);
+    const html = await renderToHtmlAsync(<App />);
 
     expect(html).toContain('data-view-mode="flat"');
     expect(html).not.toContain("Exit The Room");
@@ -109,7 +117,7 @@ describe("portfolio entry page", () => {
     expect(html).toContain("Get in Touch");
   });
 
-  it("mounts RoomPreview and MagicCursor on desktop baseline with fine pointer", () => {
+  it("mounts RoomPreview and MagicCursor on desktop baseline with fine pointer", async () => {
     setDeviceSnapshotForTesting({
       isMobile: false,
       isTablet: false,
@@ -119,7 +127,7 @@ describe("portfolio entry page", () => {
       allowRoom3D: true,
     });
 
-    const html = renderToStaticMarkup(<App />);
+    const html = await renderToHtmlAsync(<App />);
 
     expect(html).toContain('data-view-mode="room"');
     expect(html).toContain("Exit The Room");
@@ -128,7 +136,7 @@ describe("portfolio entry page", () => {
     expect(html).toContain("Enter The Room");
   });
 
-  it("unmounts RoomPreview and disables MagicCursor on large touch screens (e.g. iPad Pro landscape)", () => {
+  it("unmounts RoomPreview and disables MagicCursor on large touch screens (e.g. iPad Pro landscape)", async () => {
     setDeviceSnapshotForTesting({
       isMobile: false,
       isTablet: false,
@@ -138,7 +146,7 @@ describe("portfolio entry page", () => {
       allowRoom3D: false,
     });
 
-    const html = renderToStaticMarkup(<App />);
+    const html = await renderToHtmlAsync(<App />);
 
     expect(html).toContain('data-view-mode="flat"');
     expect(html).not.toContain("Exit The Room");
@@ -148,7 +156,7 @@ describe("portfolio entry page", () => {
     expect(html).not.toContain("Enter The Room");
   });
 
-  it("deep-links directly to flat mode with MobileArcadeModal open on #arcade hash", () => {
+  it("deep-links directly to flat mode with MobileArcadeModal open on #arcade hash", async () => {
     vi.stubGlobal("window", {
       location: { hash: "#arcade", search: "" },
       addEventListener: () => {},
@@ -158,7 +166,7 @@ describe("portfolio entry page", () => {
     });
     vi.stubGlobal("navigator", { webdriver: false });
 
-    const html = renderToStaticMarkup(<App />);
+    const html = await renderToHtmlAsync(<App />);
 
     expect(html).toContain('data-intro-phase="ready"');
     expect(html).toContain('data-view-mode="flat"');

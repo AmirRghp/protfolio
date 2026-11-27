@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
-import { TactileButton } from "tactile-glass-ui";
-import { LiquidGrid, PixelTetris } from "@/features/landing/effects";
-import { DomeGallery } from "./dome-gallery/dome-gallery";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+} from "react";
+import PixelTetris from "../effects/PixelTetris";
 import { DOME_PROJECTS } from "./dome-gallery/domeProjects";
 import { PortfolioLoader } from "./PortfolioLoader";
 import { getAssetUrl } from "@/core/utils";
@@ -13,8 +20,24 @@ import { useResponsiveDevice } from "@/core/utils/responsive";
 import { TechStackSection } from "./TechStackSection";
 import { GithubActivitySection } from "./GithubActivitySection";
 import MobileArcadeFab from "./MobileArcadeFab";
-import { MobileArcadeModal } from "@/features/arcade";
 import styles from "./flatLanding.module.css";
+
+const LiquidGrid = lazy(() => import("../effects/LiquidGrid"));
+const DomeGallery = lazy(() =>
+  import("./dome-gallery/dome-gallery").then((m) => ({ default: m.DomeGallery })),
+);
+const MobileArcadeModal = lazy(() => import("@/features/arcade/components/MobileArcadeModal"));
+const TactileButton = lazy(() =>
+  import("tactile-glass-ui").then((m) => ({ default: m.TactileButton })),
+);
+
+function shouldDisableReelVideo(): boolean {
+  if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return true;
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (conn?.saveData) return true;
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
 
 export type FlatLandingProps = {
   isOpen: boolean;
@@ -161,9 +184,12 @@ export default function FlatLanding({
       : "closed";
   const isReady = isOpen;
 
-  // Defer loading the ASCII video until the 3D intro has finished or the user opens FlatLanding
+  const isTouchOrCompact = device.isTouch || device.isMobileOrTablet;
+
+  // Defer loading the ASCII video until needed and skip entirely on iOS / Save-Data / reduced motion
   useEffect(() => {
-    if (!isOpen && !isIntroDismissed) return;
+    if (!isOpen && (!isIntroDismissed || isTouchOrCompact)) return;
+    if (shouldDisableReelVideo()) return;
     const video = videoRef.current;
     if (!video) return;
     try {
@@ -173,7 +199,7 @@ export default function FlatLanding({
     } catch {
       // Safe fallback in non-browser test runners
     }
-  }, [isOpen, isIntroDismissed]);
+  }, [isOpen, isIntroDismissed, isTouchOrCompact]);
 
   // Handle Close / Re-enter (Flat Landing -> Live 3D Room via reverse roller-shutter)
   const handleReenter = useCallback(() => {
@@ -189,18 +215,46 @@ export default function FlatLanding({
     }
   }, [isOpen]);
 
-  // Video playback management
+  // Pause hero video whenever scrolled off-screen, tab hidden, or closed
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    if (isOpen) {
-      const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      if (!reduced) {
-        video.play().catch(() => { });
-      }
-    } else if (transitionState === "closed") {
+    if (!isOpen || shouldDisableReelVideo()) {
       video.pause();
+      return;
     }
+
+    let videoVisible = true;
+    const syncPlayback = () => {
+      if (isOpen && videoVisible && !document.hidden && !shouldDisableReelVideo()) {
+        video.play().catch(() => {});
+      } else {
+        video.pause();
+      }
+    };
+
+    syncPlayback();
+
+    const scrollRoot = rootRef.current;
+    const io =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver(
+            ([entry]) => {
+              if (!entry) return;
+              videoVisible = entry.isIntersecting;
+              syncPlayback();
+            },
+            { root: scrollRoot, threshold: 0.05 },
+          )
+        : null;
+    io?.observe(video);
+
+    document.addEventListener("visibilitychange", syncPlayback);
+    return () => {
+      io?.disconnect();
+      document.removeEventListener("visibilitychange", syncPlayback);
+      video.pause();
+    };
   }, [isOpen, transitionState]);
 
   // Global Escape key returns to room when at root flat landing
@@ -297,45 +351,57 @@ export default function FlatLanding({
 
       {isElementVisible && (
         <div className={styles.ldBackground} data-pl-ignore="true" aria-hidden="true">
-          <LiquidGrid
-            mode="dots"
-            background="#000000"
-            lineColor="#FFFFFF1A"
-            glowColor="#2F2F2F"
-            cellSize={16}
-            lineWidth={1}
-            radius={58}
-            intensity={10}
-            collide={true}
-            clickRipple={true}
-          />
+          {!isTouchOrCompact && (
+            <Suspense fallback={null}>
+              <LiquidGrid
+                mode="dots"
+                background="#000000"
+                lineColor="#FFFFFF1A"
+                glowColor="#2F2F2F"
+                cellSize={16}
+                lineWidth={1}
+                radius={58}
+                intensity={10}
+                collide={true}
+                clickRipple={true}
+              />
+            </Suspense>
+          )}
         </div>
       )}
 
       <header ref={navRef} className={`${styles.ldNav} ${isScrolled ? styles.scrolled : ""}`}>
-        <Glass
-          className={`${styles.ldNavGlass} ${isScrolled ? styles.visible : ""}`}
-          data-pl-ignore="true"
-          style={{
-            position: "absolute",
-            inset: 0,
-            zIndex: 0,
-            pointerEvents: "none",
-            borderRadius: 0,
-            boxShadow: "none",
-            border: "none",
-            outline: "none",
-            backgroundImage: "none",
-            "--lg-glass": "rgba(8, 6, 20, 0.55)",
-            "--lg-glass-bend": 0.31,
-            "--lg-glass-dispersion": 0.4,
-            "--lg-blur": "3px",
-            "--lg-rim-shine": 0,
-            "--lg-edge": "transparent",
-            "--lg-drop": "transparent",
-          } as CSSProperties}
-          aria-hidden="true"
-        />
+        {isTouchOrCompact ? (
+          <div
+            className={`${styles.ldNavGlass} ${styles.ldNavGlassMobile} ${isScrolled ? styles.visible : ""}`}
+            data-pl-ignore="true"
+            aria-hidden="true"
+          />
+        ) : (
+          <Glass
+            className={`${styles.ldNavGlass} ${isScrolled ? styles.visible : ""}`}
+            data-pl-ignore="true"
+            style={{
+              position: "absolute",
+              inset: 0,
+              zIndex: 0,
+              pointerEvents: "none",
+              borderRadius: 0,
+              boxShadow: "none",
+              border: "none",
+              outline: "none",
+              backgroundImage: "none",
+              "--lg-glass": "rgba(8, 6, 20, 0.55)",
+              "--lg-glass-bend": 0.31,
+              "--lg-glass-dispersion": 0.4,
+              "--lg-blur": "3px",
+              "--lg-rim-shine": 0,
+              "--lg-edge": "transparent",
+              "--lg-drop": "transparent",
+            } as CSSProperties}
+            aria-hidden="true"
+          />
+        )}
         <a className={styles.ldLogo} href="#top" onClick={(e) => scrollToSection("top", e)}>
           <b>AG</b>
           <span>/ AI Engineer</span>
@@ -361,17 +427,29 @@ export default function FlatLanding({
 
         <div className={styles.ldNavCta}>
           {allowRoomEntry ? (
-            <TactileButton
-              onClick={handleReenter}
-              style={{
-                "--btn-h": "38px",
-                "--btn-pad-h": "18px",
-                "--btn-radius": "999px",
-                fontSize: "13px",
-              } as CSSProperties}
+            <Suspense
+              fallback={
+                <button
+                  type="button"
+                  className={styles.ldNavContactBtn}
+                  onClick={handleReenter}
+                >
+                  Re-enter
+                </button>
+              }
             >
-              Re-enter
-            </TactileButton>
+              <TactileButton
+                onClick={handleReenter}
+                style={{
+                  "--btn-h": "38px",
+                  "--btn-pad-h": "18px",
+                  "--btn-radius": "999px",
+                  fontSize: "13px",
+                } as CSSProperties}
+              >
+                Re-enter
+              </TactileButton>
+            </Suspense>
           ) : (
             <a
               href="#ld-contact"
@@ -408,11 +486,10 @@ export default function FlatLanding({
                     className={styles.ldReelVideo}
                     src={getAssetUrl("assets/ascii-room.webm")}
                     poster={getAssetUrl("assets/ascii-room.webp")}
-                    autoPlay
                     loop
                     muted
                     playsInline
-                    preload="metadata"
+                    preload="none"
                     aria-label="Nocturnal Room ASCII Loop"
                   />
                   <div className={styles.ldPortalFx} aria-hidden="true">
@@ -447,9 +524,19 @@ export default function FlatLanding({
                       Currently building intelligent systems, autonomous agents, and clean backend architectures.
                     </p>
                     <div className={styles.ldActions} data-theme="dark">
-                      <GlisseButton onClick={(e) => scrollToSection("ld-work", e)}>
-                        See my work
-                      </GlisseButton>
+                      {isTouchOrCompact ? (
+                        <button
+                          type="button"
+                          className={styles.ldTouchPrimaryBtn}
+                          onClick={(e) => scrollToSection("ld-work", e)}
+                        >
+                          See my work
+                        </button>
+                      ) : (
+                        <GlisseButton onClick={(e) => scrollToSection("ld-work", e)}>
+                          See my work
+                        </GlisseButton>
+                      )}
                       <a
                         className={styles.ldGhostBtn}
                         href="#ld-contact"
@@ -476,7 +563,9 @@ export default function FlatLanding({
             {/* Work Section */}
             <section className={`${styles.ldWork} ${styles.ldX}`} id="ld-work" aria-label="Selected Work">
               <div className={styles.ldRise}>
-                <DomeGallery projects={DOME_PROJECTS} paused={!isElementVisible} />
+                <Suspense fallback={<div style={{ minHeight: "360px" }} aria-hidden="true" />}>
+                  <DomeGallery projects={DOME_PROJECTS} paused={!isElementVisible} />
+                </Suspense>
               </div>
             </section>
 
@@ -607,9 +696,21 @@ export default function FlatLanding({
 
               {allowRoomEntry && (
                 <div className={`${styles.ldFootCta} ${styles.ldRise}`}>
-                  <TactileButton onClick={handleReenter}>
-                    Enter The Room
-                  </TactileButton>
+                  <Suspense
+                    fallback={
+                      <button
+                        type="button"
+                        className={styles.ldTouchPrimaryBtn}
+                        onClick={handleReenter}
+                      >
+                        Enter The Room
+                      </button>
+                    }
+                  >
+                    <TactileButton onClick={handleReenter}>
+                      Enter The Room
+                    </TactileButton>
+                  </Suspense>
                 </div>
               )}
 
@@ -653,10 +754,14 @@ export default function FlatLanding({
         <MobileArcadeFab onClick={() => setIsMobileArcadeOpen(true)} />
       )}
 
-      <MobileArcadeModal
-        isOpen={isMobileArcadeOpen}
-        onClose={() => setIsMobileArcadeOpen(false)}
-      />
+      {isMobileArcadeOpen && (
+        <Suspense fallback={null}>
+          <MobileArcadeModal
+            isOpen={isMobileArcadeOpen}
+            onClose={() => setIsMobileArcadeOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

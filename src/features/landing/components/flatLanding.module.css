@@ -130,6 +130,13 @@
   backdrop-filter: blur(var(--lg-blur, 3px)) var(--lg-filter, saturate(1.8));
 }
 
+.ldNavGlassMobile {
+  background: rgba(8, 6, 20, 0.88);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 .ldNavGlass.visible {
   opacity: 1;
   visibility: visible;
@@ -593,6 +600,36 @@
 
 .ldGhostBtn:focus-visible {
   outline: 2px solid rgba(255, 255, 255, 0.5);
+  outline-offset: 2px;
+}
+
+.ldTouchPrimaryBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  padding: 0 20px;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(40, 40, 46, 0.9);
+  color: #ffffff;
+  font-family: var(--sans);
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 1;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.2s ease, transform 0.15s ease;
+}
+
+.ldTouchPrimaryBtn:active {
+  transform: scale(0.97);
+  background: rgba(56, 56, 64, 0.96);
+}
+
+.ldTouchPrimaryBtn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.75);
   outline-offset: 2px;
 }
 
@@ -1905,6 +1942,20 @@
 
   .ldSocial a:first-child {
     border-top: 0;
+  }
+}
+
+@media (pointer: coarse), (hover: none) {
+  .ldBackground {
+    background-color: var(--bg);
+    background-image: radial-gradient(rgba(255, 255, 255, 0.1) 1px, transparent 1px);
+    background-size: 16px 16px;
+  }
+
+  .ldNavContactBtn {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(24, 24, 30, 0.9);
   }
 }
 

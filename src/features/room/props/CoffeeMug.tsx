@@ -1,4 +1,5 @@
 import { getAssetUrl } from "@/core/utils/assetUrl";
+import { observeReducedMotion } from "@/core/utils/responsive";
 import { detectSoftwareGl } from "@/core/utils/webglUtils";
 import { useEffect, useRef, useState } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
@@ -12,8 +13,6 @@ import {
   ShaderMaterial,
 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-
-const isSoftwareGl = detectSoftwareGl();
 
 const STEAM_PARTICLE_COUNT = 36;
 
@@ -60,6 +59,14 @@ const steamFragmentShader = `
 export function CoffeeSteam({ active = true }: { active?: boolean }) {
   const invalidate = useThree((state) => state.invalidate);
   const pointsRef = useRef<Points>(null);
+  const [isSoftwareGl] = useState(() => detectSoftwareGl());
+  const reducedMotionRef = useRef(false);
+
+  useEffect(() => {
+    return observeReducedMotion((reduced) => {
+      reducedMotionRef.current = reduced;
+    });
+  }, []);
 
   const [steam] = useState(() => {
     const geo = new BufferGeometry();
@@ -125,11 +132,7 @@ export function CoffeeSteam({ active = true }: { active?: boolean }) {
     const elapsed = state.clock.getElapsedTime();
     clockElapsedRef.current = elapsed;
 
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    if (!active || reducedMotion || isSoftwareGl || elapsed > activeUntilRef.current) {
+    if (!active || reducedMotionRef.current || isSoftwareGl || elapsed > activeUntilRef.current) {
       return;
     }
 

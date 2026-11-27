@@ -179,3 +179,38 @@ export function subscribeResponsiveDevice(onStoreChange: () => void): () => void
 export function useResponsiveDevice(): ResponsiveDeviceState {
   return useSyncExternalStore(subscribeResponsiveDevice, getClientSnapshot, getServerSnapshot);
 }
+
+/**
+ * Observes `prefers-reduced-motion: reduce`, immediately invoking `onChange` and
+ * returning an unsubscribe callback.
+ */
+export function observeReducedMotion(onChange: (reduced: boolean) => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    onChange(false);
+    return () => {};
+  }
+  let mql: MediaQueryList | null = null;
+  try {
+    mql = window.matchMedia("(prefers-reduced-motion: reduce)");
+  } catch {
+    onChange(false);
+    return () => {};
+  }
+  onChange(Boolean(mql.matches));
+  const handler = (event: MediaQueryListEvent) => {
+    onChange(Boolean(event.matches));
+  };
+  if (typeof mql.addEventListener === "function") {
+    mql.addEventListener("change", handler);
+    return () => mql?.removeEventListener("change", handler);
+  }
+  const legacyMql = mql as MediaQueryList & {
+    addListener?: (cb: (e: MediaQueryListEvent) => void) => void;
+    removeListener?: (cb: (e: MediaQueryListEvent) => void) => void;
+  };
+  if (typeof legacyMql.addListener === "function") {
+    legacyMql.addListener(handler);
+    return () => legacyMql.removeListener?.(handler);
+  }
+  return () => {};
+}

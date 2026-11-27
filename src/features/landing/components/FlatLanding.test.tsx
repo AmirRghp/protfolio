@@ -1,11 +1,23 @@
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import type { ReactElement } from "react";
+import { renderToReadableStream } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import FlatLanding from "./FlatLanding";
 import { portfolioContent } from "@/data/content";
+import { setDeviceSnapshotForTesting } from "@/core";
+
+async function renderToHtmlAsync(element: ReactElement): Promise<string> {
+  const stream = await renderToReadableStream(element);
+  await stream.allReady;
+  const html = await new Response(stream).text();
+  return html.replace(/<!--[\s\S]*?-->/g, "");
+}
 
 describe("FlatLanding component", () => {
-  it("renders the sticky header with Re-enter button, logo, and glisse Glass backdrop", () => {
-    const html = renderToStaticMarkup(
+  afterEach(() => {
+    setDeviceSnapshotForTesting(null);
+  });
+  it("renders the sticky header with Re-enter button, logo, and glisse Glass backdrop", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -18,8 +30,8 @@ describe("FlatLanding component", () => {
     expect(html).not.toContain("data-glisse-backdrop");
   });
 
-  it("renders hero frame with looping ASCII room video and without featured card badge", () => {
-    const html = renderToStaticMarkup(
+  it("renders hero frame with looping ASCII room video and without featured card badge", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -30,8 +42,8 @@ describe("FlatLanding component", () => {
     expect(html).not.toContain("ldReelCap");
   });
 
-  it("renders semantic h1 with owner name and full bio", () => {
-    const html = renderToStaticMarkup(
+  it("renders semantic h1 with owner name and full bio", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -42,8 +54,8 @@ describe("FlatLanding component", () => {
     expect(html).toContain(portfolioContent.owner.headline.replaceAll("&", "&amp;"));
   });
 
-  it("renders Hero CTA buttons with Glisse 'See my work' and ghost 'Get in Touch' scrolling to contact", () => {
-    const html = renderToStaticMarkup(
+  it("renders Hero CTA buttons with Glisse 'See my work' and ghost 'Get in Touch' scrolling to contact", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -53,8 +65,8 @@ describe("FlatLanding component", () => {
     expect(html).not.toContain("Start a conversation");
   });
 
-  it("renders capabilities strip with all 6 disciplines", () => {
-    const html = renderToStaticMarkup(
+  it("renders capabilities strip with all 6 disciplines", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -66,8 +78,8 @@ describe("FlatLanding component", () => {
     expect(html).toContain("Product Management");
   });
 
-  it("renders the Selected Work header and infinite DomeGallery with all project cards", () => {
-    const html = renderToStaticMarkup(
+  it("renders the Selected Work header and infinite DomeGallery with all project cards", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -83,8 +95,8 @@ describe("FlatLanding component", () => {
     }
   });
 
-  it("renders experience, education, and footer with Enter The Room button", () => {
-    const html = renderToStaticMarkup(
+  it("renders experience, education, and footer with Enter The Room button", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -107,8 +119,8 @@ describe("FlatLanding component", () => {
     expect(html).toContain("role=\"presentation\"");
   });
 
-  it("renders key metrics in the numbers section with data-count for numeric metrics", () => {
-    const html = renderToStaticMarkup(
+  it("renders key metrics in the numbers section with data-count for numeric metrics", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -123,8 +135,8 @@ describe("FlatLanding component", () => {
     expect(html).toContain("MUST · 2024–Present");
   });
 
-  it("renders About Me kicker and updated statement text", () => {
-    const html = renderToStaticMarkup(
+  it("renders About Me kicker and updated statement text", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -133,8 +145,8 @@ describe("FlatLanding component", () => {
     expect(html).toContain("Beyond continuous learning, collaborative teamwork is my favorite part of engineering");
   });
 
-  it("renders Tech Stack section between experience and contact with filter tabs and technology chips", () => {
-    const html = renderToStaticMarkup(
+  it("renders Tech Stack section between experience and contact with filter tabs and technology chips", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -155,8 +167,8 @@ describe("FlatLanding component", () => {
     expect(html).toContain('href="#ld-techstack"');
   });
 
-  it("renders Github Activity section between tech stack and contact with 3D skyline canvas and replay button", () => {
-    const html = renderToStaticMarkup(
+  it("renders Github Activity section between tech stack and contact with 3D skyline canvas and replay button", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -177,8 +189,8 @@ describe("FlatLanding component", () => {
     expect(contactIdx).toBeGreaterThan(actIdx);
   });
 
-  it("renders with clean styles without lingering opacity: 0 on ldPage container", () => {
-    const html = renderToStaticMarkup(
+  it("renders with clean styles without lingering opacity: 0 on ldPage container", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -187,8 +199,8 @@ describe("FlatLanding component", () => {
     expect(html).toContain("ldHero");
   });
 
-  it("renders the interactive LiquidGrid background container when open", () => {
-    const html = renderToStaticMarkup(
+  it("renders the interactive LiquidGrid background container when open", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -196,16 +208,16 @@ describe("FlatLanding component", () => {
     expect(html).toContain("<canvas");
   });
 
-  it("does not render the LiquidGrid background container when closed", () => {
-    const html = renderToStaticMarkup(
+  it("does not render the LiquidGrid background container when closed", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={false} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
     expect(html).not.toContain("ldBackground");
   });
 
-  it("renders the unified live-video portal with transition image backing and digital scanline overlay inside the hero reel", () => {
-    const html = renderToStaticMarkup(
+  it("renders the unified live-video portal with transition image backing and digital scanline overlay inside the hero reel", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding isOpen={true} snapshotCanvas={null} onReenter={() => {}} />,
     );
 
@@ -217,8 +229,8 @@ describe("FlatLanding component", () => {
     expect(html).toContain("ldScanCrest");
   });
 
-  it("suppresses room re-entry buttons and provides Get in Touch pill when allowRoomEntry is false", () => {
-    const html = renderToStaticMarkup(
+  it("suppresses room re-entry buttons and provides Get in Touch pill when allowRoomEntry is false", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding
         isOpen={true}
         snapshotCanvas={null}
@@ -238,8 +250,8 @@ describe("FlatLanding component", () => {
     expect(html).not.toContain("ldFootCta");
   });
 
-  it("renders Re-enter in header and Enter The Room in footer when allowRoomEntry is true", () => {
-    const html = renderToStaticMarkup(
+  it("renders Re-enter in header and Enter The Room in footer when allowRoomEntry is true", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding
         isOpen={true}
         snapshotCanvas={null}
@@ -253,8 +265,8 @@ describe("FlatLanding component", () => {
     expect(html).toContain("ldFootCta");
   });
 
-  it("mounts the blueprint setting-out PortfolioLoader overlay when open", () => {
-    const html = renderToStaticMarkup(
+  it("mounts the blueprint setting-out PortfolioLoader overlay when open", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding
         isOpen={true}
         snapshotCanvas={null}
@@ -268,8 +280,8 @@ describe("FlatLanding component", () => {
     expect(html).toContain("SYS.CALIBRATE // 000%");
   });
 
-  it("applies closing roller-shutter state and suppresses PortfolioLoader when isReentering is true", () => {
-    const html = renderToStaticMarkup(
+  it("applies closing roller-shutter state and suppresses PortfolioLoader when isReentering is true", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding
         isOpen={true}
         snapshotCanvas={null}
@@ -284,8 +296,8 @@ describe("FlatLanding component", () => {
     expect(html).not.toContain("pl-root");
   });
 
-  it("renders circular AssistiveTouch MobileArcadeFab on tablet/mobile and omits Hero arcade button", () => {
-    const html = renderToStaticMarkup(
+  it("renders circular AssistiveTouch MobileArcadeFab on tablet/mobile and omits Hero arcade button", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding
         isOpen={true}
         snapshotCanvas={null}
@@ -300,8 +312,8 @@ describe("FlatLanding component", () => {
     expect(html).not.toContain('data-testid="hero-play-arcade-btn"');
   });
 
-  it("omits MobileArcadeFab on desktop when allowRoomEntry is true", () => {
-    const html = renderToStaticMarkup(
+  it("omits MobileArcadeFab on desktop when allowRoomEntry is true", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding
         isOpen={true}
         snapshotCanvas={null}
@@ -313,8 +325,8 @@ describe("FlatLanding component", () => {
     expect(html).not.toContain('data-testid="mobile-arcade-fab"');
   });
 
-  it("mounts MobileArcadeModal when triggered on mobile flat landing", () => {
-    const html = renderToStaticMarkup(
+  it("mounts MobileArcadeModal when triggered on mobile flat landing", async () => {
+    const html = await renderToHtmlAsync(
       <FlatLanding
         isOpen={true}
         snapshotCanvas={null}
@@ -329,7 +341,7 @@ describe("FlatLanding component", () => {
     expect(html).toContain("CARTRIDGE 01 / 05");
   });
 
-  it("opens MobileArcadeModal automatically when URL hash is #arcade", () => {
+  it("opens MobileArcadeModal automatically when URL hash is #arcade", async () => {
     vi.stubGlobal("window", {
       location: { hash: "#arcade", search: "" },
       addEventListener: () => {},
@@ -338,7 +350,7 @@ describe("FlatLanding component", () => {
       innerHeight: 844,
     });
     try {
-      const html = renderToStaticMarkup(
+      const html = await renderToHtmlAsync(
         <FlatLanding
           isOpen={true}
           snapshotCanvas={null}
@@ -352,6 +364,33 @@ describe("FlatLanding component", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("omits LiquidGrid and heavy Glisse backdrop observers on touch phones while keeping MobileArcadeFab", async () => {
+    setDeviceSnapshotForTesting({
+      isMobile: true,
+      isTablet: false,
+      isMobileOrTablet: true,
+      isDesktop: false,
+      isTouch: true,
+      allowRoom3D: false,
+    });
+
+    const html = await renderToHtmlAsync(
+      <FlatLanding
+        isOpen={true}
+        snapshotCanvas={null}
+        onReenter={() => {}}
+        allowRoomEntry={false}
+      />,
+    );
+
+    expect(html).toContain("ldBackground");
+    expect(html).toContain("ldNavGlassMobile");
+    expect(html).toContain("ldTouchPrimaryBtn");
+    expect(html).toContain("See my work");
+    expect(html).toContain('data-testid="mobile-arcade-fab"');
+    expect(html).not.toContain('data-testid="liquid-grid-canvas"');
   });
 });
 
